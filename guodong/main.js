@@ -9,11 +9,10 @@
 
 const channelName = "果洞短剧";
 const siteOrigin = "https://jellyhollow.com";
-// 果洞的片源是阿里云私有加密（AliyunVoDEncryption）：密钥由 Aliplayer 在页面内用
-// playauth 里的 AuthInfo 现场派生并直接写进 MSE，网络层既没有 key 请求也没有明文
-// 直链，App 的 ExoPlayer / mpv 无法解码。唯一能出画面的方式是让站点自己的播放器跑
-// 起来，所以这里借用 horlover 的 browser:// 约定，把分集地址交给应用内浏览器。
-const browserMarker = "browser://";
+// 果洞的片源是阿里云私有加密（AliyunVoDEncryption）：分片是 TS 载荷级加密，密钥由
+// Aliplayer 在页面内用 playauth 现场派生后直接写进 MSE，网络层既没有 key 请求也没有
+// 明文直链；App 的 ExoPlayer（连 MEATHOD 拼写都解析不了）和 mpv 都无法解码。
+// 所以详情页用 drama.sourceUrl 提供「复制链接」，让用户在浏览器里用站点自己的播放器看。
 const apiOrigin = "https://api.jellyhollow.com/api";
 const vodEndpointTemplate = "https://vod.{region}.aliyuncs.com/";
 const userAgent =
@@ -650,6 +649,10 @@ function playPageUrl(sourceId, index) {
   return siteOrigin + "/#/play/" + encodeURIComponent(sourceId) + "?ep=" + String(index);
 }
 
+function videoPageUrl(sourceId) {
+  return siteOrigin + "/#/video/" + encodeURIComponent(sourceId);
+}
+
 function detailOf(sourceId) {
   const session = loadSession();
   const token = sessionValid(session) ? session.token : "";
@@ -684,7 +687,7 @@ function detailOf(sourceId) {
       source: host.source,
       title: subtitle !== "" && subtitle !== String(episodeNo) ? "第 " + episodeNo + " 集 " + subtitle : "第 " + episodeNo + " 集",
       currentEpisode: episodeNo,
-      videoUrl: browserMarker + playPageUrl(sourceId, index),
+      videoUrl: playPageUrl(sourceId, index),
       pageUrl: playPageUrl(sourceId, index),
       referer: siteOrigin + "/",
     };
@@ -695,14 +698,17 @@ function detailOf(sourceId) {
   const serialText = trimText(info.serialStatusText);
   const episodeLabel = trimText(episodes && episodes.episodeLabel);
   const remark = [serialText, episodeLabel].filter((piece) => piece !== "").join(" · ");
+  const synopsis = limitText(firstLine(info.overview) || firstLine(info.description), 600);
+  const browserHint = "▶ 果洞片源为阿里云私有加密，App 内无法解码。点下方「复制链接」，把链接粘到浏览器里打开即可观看。";
   const drama = {
     id: host.dramaId(sourceId),
     source: host.source,
     sourceId: sourceId,
     title: title,
     name: title,
-    desc: limitText(firstLine(info.overview) || firstLine(info.description), 600),
-    intro: limitText(firstLine(info.overview) || firstLine(info.description), 600),
+    desc: synopsis,
+    intro: synopsis === "" ? browserHint : synopsis + "\n\n" + browserHint,
+    sourceUrl: videoPageUrl(sourceId),
     cover: text(info.posterPath) || text(info.backdropPath),
     channelName: trimText(creator.displayName) || trimText(creator.nickname),
     categoryName: Array.isArray(info.categoryNames) ? info.categoryNames.join(" · ") : trimText(info.categoryName),
@@ -939,7 +945,9 @@ function playInfoOf(blob) {
 
 // ---------------------------------------------------------------- 播放入口
 
-function resolveMedia(task) {
+// 原生取流链路（保留以便 App 日后支持阿里云私有加密时启用）：
+// play-auth -> 阿里云 STS -> GetPlayInfo -> 加密 m3u8。
+function nativeMedia(task) {
   const sourceId = dramaSourceId(task);
   if (sourceId === "") throw new Error("果洞短剧播放信息无效，请刷新详情");
   const index = chapterIndexOf(task);
@@ -962,6 +970,15 @@ function resolveMedia(task) {
     referer: siteOrigin + "/",
     durationMs: picked.durationMs,
   };
+}
+
+function resolveMedia(task) {
+  const sourceId = dramaSourceId(task);
+  if (sourceId === "") throw new Error("果洞短剧播放信息无效，请刷新详情");
+  const index = Math.max(0, chapterIndexOf(task));
+  throw new Error(
+    "果洞片源为阿里云私有加密，App 内解码不了。点详情页下方「复制链接」，把 " + playPageUrl(sourceId, index) + " 粘到浏览器里打开即可观看"
+  );
 }
 
 // ---------------------------------------------------------------- 导出

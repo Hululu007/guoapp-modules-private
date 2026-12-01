@@ -30,36 +30,42 @@
 
 ## 播放
 
-**当前播放方式是 `browser://`（应用内浏览器）**：每个分集的 `videoUrl` 是
+**果洞在应用内播不了，正确用法是「复制链接」到浏览器看。**
+
+详情页底部有一个 **复制链接** 按钮（应用对带 `drama.sourceUrl` 的站源会自动显示），复制下来的是
 
 ```
-browser://https://jellyhollow.com/#/play/<collectionId>?ep=<episodeIndex>
+https://jellyhollow.com/#/video/<collectionId>
 ```
 
-应用看到 `browser://` 会打开应用内浏览器加载这个地址，站点自己的 Aliplayer 在页面里起播 —— 这是目前唯一能出画面的路径。用法：
+粘到浏览器（Edge / Chrome）里打开，用站点自己的 Aliplayer 播放。第一次要在这里登录站点账号。
 
-- 第一次在应用内浏览器里需要**登录站点账号**（登录态存在浏览器里，之后不用重复登录）。
-- 加密流的 `#EXT-X-KEY` 里 `MEATHOD` 是站点拼写错误、分片是阿里云私有加密 TS，App 的 ExoPlayer / mpv 都吃不下，所以不走原生播放。
+- 分集地址是 hash 路由：`https://jellyhollow.com/#/play/<collectionId>?ep=<episodeIndex>`（`ep` 是 **0 基**）。
+- 直接点「立即播放」会看到「果洞片源为阿里云私有加密，App 内解码不了…」的提示，这是预期行为，不是故障。
+- 简介里也会带一行同样的提示，方便第一次用的人知道去哪看。
+
+### 为什么原生播不了：阿里云私有加密 + ExoPlayer 解析不过
+
+1. `GetPlayInfo` 只给出 `Encrypt=1 / EncryptType=AliyunVoDEncryption` 的 HLS，m3u8 里是
+
+   ```
+   #EXT-X-KEY:MEATHOD=AES-128,URI="<base64 密文>",meta_hash="…"
+   ```
+
+   `MEATHOD` 是站点/阿里云的拼写错误，Aliplayer 容忍，ExoPlayer 严格匹配 `METHOD=` 直接把清单判成损坏
+   （`ERROR_CODE_PARSING_MANIFEST_MALFORMED … Couldn't match METHOD=`）。
+2. 分片是「TS 框架完好 + ES 载荷加密」：每 188 字节都有 `0x47` 同步头、首包是明文 PAT/PMT，但载荷是密的，
+   不是标准 AES-128 整段加密，ffmpeg 报 `channel element N.M is not allocated`。
+3. 浏览器网络面板从头到尾**没有一次 key 请求**，密钥由 Aliplayer 用 playauth 里的 `AuthInfo` 在页面内派生后
+   直接写进 MSE（明文只存在于 `blob:` 缓冲里）。全站 180 部采样只有 `playMode=aliyun-vod`，没有任何标准 HLS 线路。
+4. App 侧 `libduanju_core.so` 里 `aliyun` / `playauth` 命中 0，也没有集成阿里云播放器。
 
 ### 原生取流链路（模块保留，供支持阿里云私有加密的播放器使用）
 
 1. `POST /api/videos/<collectionId>/episodes/<episodeIndex>/play-auth`，`episodeIndex` 是 **0 基**索引（用 `episodeId` 会 404）。
 2. 响应里的 `playAuth` 是 base64(JSON)，含阿里云 STS 临时凭据（`AccessKeyId`、`AccessKeySecret`、`SecurityToken`、`Region`、`VideoMeta.VideoId`）。
 3. 用这组凭据按阿里云 RPC 签名规则（HMAC-SHA1）调 `GetPlayInfo`，取 `video-sh.cloakaigc.com` 上的 m3u8 地址。
-4. `resolveMedia` 返回 `{ url, referer, durationMs }`，`referer` 是站点首页，`durationMs` 用流的分片时长。
-
-### 为什么原生播不了：阿里云私有加密
-
-`GetPlayInfo` 只给出 `Encrypt=1 / EncryptType=AliyunVoDEncryption` 的 HLS，m3u8 里是
-
-```
-#EXT-X-KEY:MEATHOD=AES-128,URI="<base64 密文>",meta_hash="…"
-```
-
-（`MEATHOD` 是站点的拼写错误）分片是「TS 框架完好 + ES 载荷加密」，不是标准 AES-128 整段加密；
-浏览器网络面板从头到尾**没有一次 key 请求**，密钥是 Aliplayer 用 playauth 里的 `AuthInfo`
-在页面内派生后直接写进 MSE 的（明文只存在于 `blob:` 缓冲里）。全站 180 部采样只有
-`playMode=aliyun-vod`，没有任何标准 HLS 线路。
+4. 这条链路实现在 `nativeMedia()` 里（当前 `resolveMedia` 不再调用它）。
 
 
 ### 分集与解锁
