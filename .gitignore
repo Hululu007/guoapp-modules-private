@@ -1,4 +1,5 @@
 dist/
+.dsh-edge/
 
 # 系统与编辑器
 .DS_Store

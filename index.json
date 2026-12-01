@@ -49,16 +49,16 @@
     {
       "id": "guodong",
       "name": "果洞短剧",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "description": "耽美短剧 · AI 漫剧 · 自动建号 · 账号登录 · 免费集直连播放",
       "api": 1,
       "adult": true,
       "repo": "jqk4388/guoapp-modules-private",
-      "tag": "guodong-v0.2.0",
+      "tag": "guodong-v0.2.1",
       "path": "guodong",
       "sha256": {
-        "manifest.json": "6536ce56c9a9495772b1f0beef59fc4bace390b21962fd458d773c628a2037db",
-        "main.js": "443fcd1caf9a7e5e39f7279cf17be530c708bc4de4e92feba9d034ace7657d47"
+        "manifest.json": "b235bb9e39f15454bf73aa11a5b5fd4d4f7aabd18cc6bad0ff436ce029fd7d5d",
+        "main.js": "9e5dcb292a2d7910407eb114d24ab418b93168aa0b601d05330df5871096fd61"
       }
     },
     {
@@ -149,6 +149,21 @@
       "sha256": {
         "manifest.json": "e0539006a49ab6f5e9dfc05414f0ba7f7b9cd1538e97ec0d6975847829ffeafb",
         "main.js": "c5074b0568ca5444c686fc62ed032857b8edb910fe72b9a9dff3bedbc8c11291"
+      }
+    },
+    {
+      "id": "porngay",
+      "name": "PornGay",
+      "version": "0.1.0",
+      "description": "欧美男同影片，115 个分类与关键词搜索，直接取 mp4",
+      "api": 1,
+      "adult": true,
+      "repo": "jqk4388/guoapp-modules-private",
+      "tag": "porngay-v0.1.0",
+      "path": "porngay",
+      "sha256": {
+        "manifest.json": "71f8ca82427137176680068a863396a82d1d132d5a12f10aaa1306300edf858c",
+        "main.js": "807510fa096bfc0e3061bb88837ba66af6b2f320e96b7699e6637adeb421305d"
       }
     },
     {

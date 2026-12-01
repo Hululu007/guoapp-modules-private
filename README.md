@@ -11,6 +11,7 @@
 | `netfuck` | Netfuck | 日本 JAV 男同影片，十余万条目 | gayporntube 嵌入页取 mp4 |
 | `horlover` | 4horLover | 日本男同影片合集 | 浏览器验证广告短链后取 MixDrop 直链 |
 | `fullboys` | FullBoys | 亚洲男同影片，63 个标签分类 | 取 jwplayer 页里的 R2 直链 |
+| `porngay` | PornGay | 欧美男同影片，115 个分类与关键词搜索 | 详情页取 720p mp4 直链 |
 
 ## 安装
 

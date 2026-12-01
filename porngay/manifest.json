@@ -1,0 +1,29 @@
+{
+  "id": "porngay",
+  "name": "PornGay",
+  "version": "0.1.0",
+  "description": "欧美男同影片，115 个分类与关键词搜索，直接取 mp4",
+  "runtime": "js",
+  "api": 1,
+  "adult": true,
+  "hosts": [
+    "porngay.com",
+    "www.porngay.com",
+    "*.porngay.com",
+    "cdn.privatehost.com",
+    "*.privatehost.com"
+  ],
+  "capabilities": [
+    "search"
+  ],
+  "allowEmptyCatalog": true,
+  "aliases": [
+    "porngay.com",
+    "www.porngay.com"
+  ],
+  "hostSuffixes": [
+    ".porngay.com",
+    "porngay.com"
+  ],
+  "baseUrl": "https://porngay.com"
+}

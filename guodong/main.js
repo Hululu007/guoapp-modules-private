@@ -396,8 +396,8 @@ function listDramaOf(video, index) {
     remark: updated > 0 ? "更新至 " + updated + " 集" : "",
     totalEpisode: updated,
     onlineDate: dateText(video.publishedAt),
-    views: 0,
-    score: 0,
+    views: "0",
+    score: "0",
     index: index,
   };
 }
@@ -421,8 +421,8 @@ function rankedDramaOf(item, index) {
     remark: trimText(item.episodeProgressText) || (updated > 0 ? "更新至 " + updated + " 集" : ""),
     totalEpisode: updated > 0 ? updated : total,
     onlineDate: "",
-    views: number(item.heatValue, 0),
-    score: 0,
+    views: String(number(item.heatValue, 0)),
+    score: "0",
     index: index,
   };
 }
@@ -697,8 +697,8 @@ function detailOf(sourceId) {
     tags: tagsOf(info),
     remark: remark,
     badge: info.free === true ? "免费" : "",
-    views: number(info.playCount, 0),
-    score: number(info.voteAverage, 0),
+    views: String(number(info.playCount, 0)),
+    score: String(number(info.voteAverage, 0)),
     onlineDate: dateText(info.releaseDate),
     totalEpisode: number(episodes && episodes.totalEpisodes, 0) || number(episodes && episodes.updatedEpisodes, 0) || chapters.length,
     episodeCount: chapters.length,
