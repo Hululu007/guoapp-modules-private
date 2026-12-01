@@ -57,7 +57,7 @@
       "tag": "guodong-v0.3.0",
       "path": "guodong",
       "sha256": {
-        "manifest.json": "556c216f9f3835aa7298ebfa616eeb207b5229e4138f10e359a970ed35fdbdbc",
+        "manifest.json": "760c90c3e69fb3f966fb150b9f79c50f358846ac40820890920969d39d7a072b",
         "main.js": "6ed6faa0fac7a5fab55fd0599f9fa634ce249102b514281190d6788b9ec31a70"
       }
     },
