@@ -1,0 +1,30 @@
+{
+  "id": "guodong",
+  "name": "果洞短剧",
+  "version": "0.2.0",
+  "description": "耽美短剧 · AI 漫剧 · 自动建号 · 账号登录 · 免费集直连播放",
+  "runtime": "js",
+  "api": 1,
+  "adult": true,
+  "hosts": [
+    "jellyhollow.com",
+    "www.jellyhollow.com",
+    "*.jellyhollow.com",
+    "*.aliyuncs.com",
+    "*.cloakaigc.com"
+  ],
+  "capabilities": [
+    "search",
+    "account"
+  ],
+  "aliases": [
+    "jellyhollow.com",
+    "www.jellyhollow.com"
+  ],
+  "hostSuffixes": [
+    ".jellyhollow.com",
+    "jellyhollow.com"
+  ],
+  "baseUrl": "https://jellyhollow.com",
+  "allowEmptyCatalog": true
+}
