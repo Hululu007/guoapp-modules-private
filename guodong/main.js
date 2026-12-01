@@ -9,6 +9,11 @@
 
 const channelName = "果洞短剧";
 const siteOrigin = "https://jellyhollow.com";
+// 果洞的片源是阿里云私有加密（AliyunVoDEncryption）：密钥由 Aliplayer 在页面内用
+// playauth 里的 AuthInfo 现场派生并直接写进 MSE，网络层既没有 key 请求也没有明文
+// 直链，App 的 ExoPlayer / mpv 无法解码。唯一能出画面的方式是让站点自己的播放器跑
+// 起来，所以这里借用 horlover 的 browser:// 约定，把分集地址交给应用内浏览器。
+const browserMarker = "browser://";
 const apiOrigin = "https://api.jellyhollow.com/api";
 const vodEndpointTemplate = "https://vod.{region}.aliyuncs.com/";
 const userAgent =
@@ -464,6 +469,9 @@ function chapterIndexOf(task) {
   }
   const fromUrl = text(chapter.videoUrl).match(/^guodong-episode:\/\/[^/]+\/([0-9]+)$/);
   if (fromUrl) return Number(fromUrl[1]);
+  const pageUrl = text(chapter.pageUrl) + " " + text(chapter.videoUrl);
+  const fromPage = pageUrl.match(/[?&]ep=([0-9]+)/);
+  if (fromPage) return Number(fromPage[1]);
   const current = number(chapter.currentEpisode, 0);
   if (current >= 1) return current - 1;
   const index = number(task && task.index, -1);
@@ -638,6 +646,10 @@ function tagsOf(detail) {
   return result.slice(0, 8);
 }
 
+function playPageUrl(sourceId, index) {
+  return siteOrigin + "/#/play/" + encodeURIComponent(sourceId) + "?ep=" + String(index);
+}
+
 function detailOf(sourceId) {
   const session = loadSession();
   const token = sessionValid(session) ? session.token : "";
@@ -672,8 +684,8 @@ function detailOf(sourceId) {
       source: host.source,
       title: subtitle !== "" && subtitle !== String(episodeNo) ? "第 " + episodeNo + " 集 " + subtitle : "第 " + episodeNo + " 集",
       currentEpisode: episodeNo,
-      videoUrl: "guodong-episode://" + sourceId + "/" + index,
-      pageUrl: siteOrigin + "/play/" + sourceId + "?ep=" + index,
+      videoUrl: browserMarker + playPageUrl(sourceId, index),
+      pageUrl: playPageUrl(sourceId, index),
       referer: siteOrigin + "/",
     };
     if (!playable) chapter.vip = true;

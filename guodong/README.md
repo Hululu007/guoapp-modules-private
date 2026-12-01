@@ -30,14 +30,25 @@
 
 ## 播放
 
-链路（`resolveMedia` 一次跑完）：
+**当前播放方式是 `browser://`（应用内浏览器）**：每个分集的 `videoUrl` 是
+
+```
+browser://https://jellyhollow.com/#/play/<collectionId>?ep=<episodeIndex>
+```
+
+应用看到 `browser://` 会打开应用内浏览器加载这个地址，站点自己的 Aliplayer 在页面里起播 —— 这是目前唯一能出画面的路径。用法：
+
+- 第一次在应用内浏览器里需要**登录站点账号**（登录态存在浏览器里，之后不用重复登录）。
+- 加密流的 `#EXT-X-KEY` 里 `MEATHOD` 是站点拼写错误、分片是阿里云私有加密 TS，App 的 ExoPlayer / mpv 都吃不下，所以不走原生播放。
+
+### 原生取流链路（模块保留，供支持阿里云私有加密的播放器使用）
 
 1. `POST /api/videos/<collectionId>/episodes/<episodeIndex>/play-auth`，`episodeIndex` 是 **0 基**索引（用 `episodeId` 会 404）。
 2. 响应里的 `playAuth` 是 base64(JSON)，含阿里云 STS 临时凭据（`AccessKeyId`、`AccessKeySecret`、`SecurityToken`、`Region`、`VideoMeta.VideoId`）。
 3. 用这组凭据按阿里云 RPC 签名规则（HMAC-SHA1）调 `GetPlayInfo`，取 `video-sh.cloakaigc.com` 上的 m3u8 地址。
-4. 返回 `{ url, referer, durationMs }`，`referer` 是站点首页，`durationMs` 用流的分片时长。
+4. `resolveMedia` 返回 `{ url, referer, durationMs }`，`referer` 是站点首页，`durationMs` 用流的分片时长。
 
-### 注意：这条流是阿里云私有加密流
+### 为什么原生播不了：阿里云私有加密
 
 `GetPlayInfo` 只给出 `Encrypt=1 / EncryptType=AliyunVoDEncryption` 的 HLS，m3u8 里是
 
@@ -45,12 +56,11 @@
 #EXT-X-KEY:MEATHOD=AES-128,URI="<base64 密文>",meta_hash="…"
 ```
 
-（`MEATHOD` 是站点的拼写错误）分片本身是加密 TS，直接丢给普通播放器解不出来：官方播放器 Aliplayer 用
-`vid + playauth + encryptType:1` 走 SDK 内部解密，站点前端就是这条路。所以：
+（`MEATHOD` 是站点的拼写错误）分片是「TS 框架完好 + ES 载荷加密」，不是标准 AES-128 整段加密；
+浏览器网络面板从头到尾**没有一次 key 请求**，密钥是 Aliplayer 用 playauth 里的 `AuthInfo`
+在页面内派生后直接写进 MSE 的（明文只存在于 `blob:` 缓冲里）。全站 180 部采样只有
+`playMode=aliyun-vod`，没有任何标准 HLS 线路。
 
-- 应用播放器如果支持阿里云私有加密（或能吃掉 playauth），这个站源可以直接播。
-- 如果不支持，模块这边只能给出加密流地址，画面会是黑的 —— 这种情况要换方案（应用侧加解密支持，或另找非加密线路），
-  不是模块能自己解决的。
 
 ### 分集与解锁
 

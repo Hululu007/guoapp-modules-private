@@ -49,16 +49,16 @@
     {
       "id": "guodong",
       "name": "果洞短剧",
-      "version": "0.2.1",
-      "description": "耽美短剧 · AI 漫剧 · 自动建号 · 账号登录 · 免费集直连播放",
+      "version": "0.3.0",
+      "description": "耽美短剧 · AI 漫剧 · 自动建号 · 账号登录 · 应用内浏览器播放（阿里云私有加密）",
       "api": 1,
       "adult": true,
       "repo": "jqk4388/guoapp-modules-private",
-      "tag": "guodong-v0.2.1",
+      "tag": "guodong-v0.3.0",
       "path": "guodong",
       "sha256": {
-        "manifest.json": "b235bb9e39f15454bf73aa11a5b5fd4d4f7aabd18cc6bad0ff436ce029fd7d5d",
-        "main.js": "9e5dcb292a2d7910407eb114d24ab418b93168aa0b601d05330df5871096fd61"
+        "manifest.json": "556c216f9f3835aa7298ebfa616eeb207b5229e4138f10e359a970ed35fdbdbc",
+        "main.js": "6ed6faa0fac7a5fab55fd0599f9fa634ce249102b514281190d6788b9ec31a70"
       }
     },
     {
