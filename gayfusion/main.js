@@ -69,24 +69,14 @@ const sources = [
     linkPattern: /\/videos\/\d+\//i,
   },
   {
-    id: "gaymaletube",
-    name: "GayMaleTube",
-    home: "https://www.gaymaletube.com",
-    pageSuffixes: ["gaymaletube.com"],
-    listUrl(page) { return homeList(this.home, "/zh/new", page, "page="); },
-    searchUrl(query) { return this.home + "/zh/search/" + encodeURIComponent(query) + "/"; },
+    id: "goodgay",
+    name: "GoodGay",
+    home: "https://www.good-gay.com",
+    pageSuffixes: ["good-gay.com"],
+    listUrl(page) { return homeList(this.home, "/new", page, "page="); },
+    searchUrl(query) { return this.home + "/search/" + encodeURIComponent(query) + "/"; },
     isCard(node) { return hasClass(node, "card") && attribute(node, "data-public-id") !== ""; },
     linkPattern: /\/out\/\?l=/i,
-  },
-  {
-    id: "megapornfreehd",
-    name: "MegaPornFreeHD",
-    home: "https://megapornfreehd.com",
-    pageSuffixes: ["megapornfreehd.com"],
-    listUrl(page) { return this.home + "/" + (page > 1 ? "page/" + page + "/" : ""); },
-    searchUrl(query, page) { return this.home + "/?s=" + encodeURIComponent(query) + (page > 1 ? "&paged=" + page : ""); },
-    isCard(node) { return node.tag === "article" && hasClass(node, "article-loop"); },
-    linkPattern: /\/20\d\d\/\d\d\/[^?#]+\.html/i,
   },
 ];
 
@@ -628,7 +618,7 @@ function detailTitle(source, document) {
   }
   if (!title) title = nodeText(first(document, (node) => node.tag === "h1"));
   title = clean(title)
-    .replace(/\s*[-|–—]\s*(?:Pornhub(?: Gay)?|BoyFriendTV|IceGay(?:\.Tv)?|XVIDEOS(?:\.COM)?|Gay Male Tube|MegaPornFreeHD.*)\s*$/i, "")
+    .replace(/\s*[-|–—]\s*(?:Pornhub(?: Gay)?|BoyFriendTV|IceGay(?:\.Tv)?|XVIDEOS(?:\.COM)?|GoodGay.*)\s*$/i, "")
     .replace(/\s+at Ice Gay Tube\s*$/i, "")
     .trim();
   return title.slice(0, 512) || source.name;
@@ -749,7 +739,7 @@ module.exports = {
       sourceUrl: text,
     };
     const chapters = [];
-    if (source.id === "megapornfreehd") {
+    if (source.id === "goodgay") {
       const players = megaPlayers(document, text);
       for (let index = 0; index < players.length && index < 8; index++) {
         const player = players[index];
@@ -787,7 +777,7 @@ module.exports = {
     const chapter = taskObject.chapter || {};
     const pageUrl = String(chapter.pageUrl || "").trim();
     if (!pageUrl || pageUrl.indexOf(BROWSER_MARKER) === 0) {
-      throw new Error("MegaPornFreeHD 需要先在应用内浏览器完成验证，请重新播放");
+      throw new Error("GoodGay 需要先在应用内浏览器完成验证，请重新播放");
     }
     let source = sourceOfUrl(pageUrl) || sourceOfUrl(String(chapter.referer || ""));
     if (!source) {
