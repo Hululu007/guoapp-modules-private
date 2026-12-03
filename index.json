@@ -19,15 +19,15 @@
     {
       "id": "gayfusion",
       "name": "GayFusion",
-      "version": "0.2.3",
-      "description": "六个男同影片站点的分站浏览：点一个标签只加载一个站点",
+      "version": "0.2.4",
+      "description": "五个男同影片站点的分站浏览：点一个标签只加载一个站点",
       "api": 1,
       "adult": true,
       "repo": "jqk4388/guoapp-modules-private",
-      "tag": "gayfusion-v0.2.3",
+      "tag": "gayfusion-v0.2.4",
       "path": "gayfusion",
       "sha256": {
-        "manifest.json": "8858619da3e0e1761057b91a980aed534d2598d763ad2c6cae39078b94ff93b8",
+        "manifest.json": "9127771dd41976f29a7b829bb0b321fc94a92558e8eb90e1407974c8bc33947f",
         "main.js": "00a32ed09cfb4f5e3ba92effc27d0cfd69f0d12209ab5a0af663a95c2a73a37e"
       }
     },
