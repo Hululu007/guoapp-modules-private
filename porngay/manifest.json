@@ -1,8 +1,8 @@
 {
   "id": "porngay",
-  "name": "PornGay",
-  "version": "0.1.0",
-  "description": "欧美男同影片，115 个分类与关键词搜索，直接取 mp4",
+  "name": "PornGay + GayPorn",
+  "version": "0.2.0",
+  "description": "欧美男同影片，合并 porngay.com 与 gayporn.com，115+ 个分类与关键词搜索，直接取 mp4",
   "runtime": "js",
   "api": 1,
   "adult": true,
@@ -11,7 +11,10 @@
     "www.porngay.com",
     "*.porngay.com",
     "cdn.privatehost.com",
-    "*.privatehost.com"
+    "*.privatehost.com",
+    "gayporn.com",
+    "www.gayporn.com",
+    "*.gayporn.com"
   ],
   "capabilities": [
     "search"
@@ -19,11 +22,15 @@
   "allowEmptyCatalog": true,
   "aliases": [
     "porngay.com",
-    "www.porngay.com"
+    "www.porngay.com",
+    "gayporn.com",
+    "www.gayporn.com"
   ],
   "hostSuffixes": [
     ".porngay.com",
-    "porngay.com"
+    "porngay.com",
+    ".gayporn.com",
+    "gayporn.com"
   ],
   "baseUrl": "https://porngay.com"
 }
