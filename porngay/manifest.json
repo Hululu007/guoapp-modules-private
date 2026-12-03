@@ -1,8 +1,8 @@
 {
   "id": "porngay",
   "name": "PornGay + GayPorn",
-  "version": "0.2.0",
-  "description": "欧美男同影片，合并 porngay.com 与 gayporn.com，115+ 个分类与关键词搜索，直接取 mp4",
+  "version": "0.2.1",
+  "description": "欧美男同影片，合并 porngay.com 与 gayporn.com，分类/标签与关键词搜索，直接取 mp4",
   "runtime": "js",
   "api": 1,
   "adult": true,
@@ -14,7 +14,8 @@
     "*.privatehost.com",
     "gayporn.com",
     "www.gayporn.com",
-    "*.gayporn.com"
+    "*.gayporn.com",
+    "*.ahcdn.com"
   ],
   "capabilities": [
     "search"

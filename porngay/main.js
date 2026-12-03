@@ -8,9 +8,12 @@ const listCount = 40;
 const pageLimit = 400;
 const searchPageLimit = 200;
 
-const categoriesCacheKey = "categories";
+const categoriesCacheKey = "categories-v2";
 const categoriesCacheTTL = 12 * 60 * 60 * 1000;
 const pageStatePrefix = "page-";
+
+const categoryTypeCacheKey = "categoryTypes";
+const categoryTypeCacheTTL = 12 * 60 * 60 * 1000;
 
 const builtinCategories = [
   { id: "", name: "最新" },
@@ -228,7 +231,32 @@ function cardNodesPorngay(doc) {
   );
 }
 
+function isUCard(node) {
+  return (
+    node.tag === "article" &&
+    hasClass(node, "u-card") &&
+    collect(node, (child) => child.tag === "a" && attribute(child, "href").indexOf("/video/") === 0, 1).length > 0
+  );
+}
+
+function hasAttr(node, name) {
+  return Boolean(node && node.attrs && Object.prototype.hasOwnProperty.call(node.attrs, name));
+}
+
 function cardNodesGayporn(doc) {
+  const containers = collect(doc, (node) => hasAttr(node, "data-card-list") && !hasClass(node, "u-best-of-list"), 6);
+  let best = null;
+  let bestCount = 0;
+  for (const container of containers) {
+    const count = collect(container, isUCard, 0).length;
+    if (count > bestCount) {
+      best = container;
+      bestCount = count;
+    }
+  }
+  if (best !== null) return collect(best, isUCard, 0);
+  const loose = collect(doc, isUCard, 0);
+  if (loose.length > 0) return loose;
   return collect(
     doc,
     (node) =>
@@ -250,7 +278,8 @@ function coverOfCardPorngay(node) {
 }
 
 function coverOfCardGayporn(node) {
-  const image = first(node, (child) => child.tag === "img");
+  const preferred = first(node, (child) => child.tag === "img" && (hasClass(child, "u-card-media-img") || hasClass(child, "th-image")));
+  const image = preferred || first(node, (child) => child.tag === "img");
   if (!image) return "";
   for (const name of ["src", "data-src", "data-original"]) {
     const value = clean(attribute(image, name));
@@ -259,12 +288,25 @@ function coverOfCardGayporn(node) {
   return "";
 }
 
+function durationFromSeconds(value) {
+  const total = parseInt(clean(value), 10);
+  if (!isFinite(total) || total <= 0) return "";
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  const hours = Math.floor(minutes / 60);
+  const pad = (number) => (number < 10 ? "0" + number : String(number));
+  if (hours > 0) return pad(hours) + ":" + pad(minutes % 60) + ":" + pad(seconds);
+  return pad(minutes) + ":" + pad(seconds);
+}
+
 function durationOfCardPorngay(node) {
   const holder = first(node, (child) => hasClass(child, "th-duration"));
   return holder ? normalizeDuration(nodeText(holder)) : "";
 }
 
 function durationOfCardGayporn(node) {
+  const seconds = durationFromSeconds(attribute(node, "data-duration"));
+  if (seconds !== "") return seconds;
   const holder = first(node, (child) => hasClass(child, "th-duration") || hasClass(child, "duration"));
   return holder ? normalizeDuration(nodeText(holder)) : "";
 }
@@ -356,10 +398,18 @@ function cardDramaPorngay(node, categoryLabel) {
 }
 
 function cardDramaGayporn(node, categoryLabel) {
-  const slug = slugOfVideoHrefGayporn(attribute(node, "href"));
+  const anchor =
+    first(node, (child) => child.tag === "a" && attribute(child, "href").indexOf("/video/") >= 0) || node;
+  const slug = slugOfVideoHrefGayporn(attribute(anchor, "href"));
   if (slug === "") return null;
-  const titleNode = first(node, (child) => hasClass(child, "title") || hasClass(child, "th-title"));
-  const title = truncate(attribute(node, "title") || (titleNode ? nodeText(titleNode) : ""), 512) || slug;
+  const heading = first(node, (child) => child.tag === "h2" || hasClass(child, "u-card-title") || hasClass(child, "title") || hasClass(child, "th-title"));
+  const title =
+    truncate(
+      attribute(anchor, "title") ||
+        attribute(node, "data-url-title") ||
+        (heading ? attribute(heading, "title") || nodeText(heading) : ""),
+      512
+    ) || slug;
   const cover = coverOfCardGayporn(node);
   const drama = {
     id: host.dramaId(slug),
@@ -417,15 +467,16 @@ function lastPageOfPorngay(body) {
 }
 
 function lastPageOfGayporn(body) {
-  const tags = String(body).match(/<a\b[^>]*href="[^"]*page=([0-9]+)"[^>]*>\s*Last\s*<\/a>/gi);
-  if (!tags) return 0;
+  const text = String(body);
+  const anchors = text.match(/<a\b[^>]*href="[^"]*[?&]page=[0-9]+"[^>]*>/gi) || [];
   let max = 0;
-  for (const tag of tags) {
-    const match = /page=([0-9]+)/i.exec(tag);
-    if (match) {
-      const n = parseInt(match[1], 10);
-      if (n > max) max = n;
-    }
+  for (const anchor of anchors) {
+    const href = /href="([^"]+)"/i.exec(anchor);
+    if (!href) continue;
+    const match = /[?&]page=([0-9]+)/i.exec(href[1]);
+    if (!match) continue;
+    const number = parseInt(match[1], 10);
+    if (number > max) max = number;
   }
   return max;
 }
@@ -484,10 +535,28 @@ function listPathPorngay(category, page) {
   return page <= 1 ? base : base + "/" + page;
 }
 
+function readCategoryTypes() {
+  const cached = host.cacheGet(categoryTypeCacheKey);
+  if (typeof cached !== "string" || cached === "") return {};
+  try {
+    const parsed = JSON.parse(cached);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (error) {
+    return {};
+  }
+}
+
+function gaypornCategoryType(category) {
+  const types = readCategoryTypes();
+  return types[category] === "tag" ? "tag" : "category";
+}
+
 function listPathGayporn(category, page) {
   let base = "/newest";
-  if (category === "best") base = "/best";
-  else if (category !== "") base = "/categories/" + category;
+  if (category === "best") base = "/newest";
+  else if (category !== "") {
+    base = (gaypornCategoryType(category) === "tag" ? "/tags/" : "/categories/") + category;
+  }
   return page <= 1 ? base : base + "?page=" + page;
 }
 
@@ -505,12 +574,8 @@ function searchPathPorngay(keyword, page) {
 }
 
 function searchPathGayporn(keyword, page) {
-  const text = String(keyword)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  const slug = text === "" ? encodeURIComponent(String(keyword).trim()) : text.slice(0, 100);
-  return page <= 1 ? "/search/" + slug : "/search/" + slug + "?page=" + page;
+  const term = encodeURIComponent(String(keyword).trim());
+  return page <= 1 ? "/search?query=" + term : "/search?query=" + term + "&page=" + page;
 }
 
 function searchPath(keyword, page, site) {
@@ -557,22 +622,62 @@ function remoteCategoriesPorngay() {
 }
 
 function remoteCategoriesGayporn() {
-  const body = fetchHtml(siteGayporn + "/categories", homeRefererGayporn);
-  const doc = documentOf(body);
-  const anchors = collect(
-    doc,
-    (node) => node.tag === "a" && attribute(node, "href").indexOf("/categories/") === 0,
-    400
-  );
   const items = [];
   const seen = new Set();
-  for (const anchor of anchors) {
-    const id = categorySlugOfHrefGayporn(attribute(anchor, "href"));
-    const name = truncate(nodeText(anchor) || attribute(anchor, "title"), 40);
-    if (id === "" || name === "" || seen.has(id)) continue;
-    seen.add(id);
-    items.push({ id: id, name: name });
+  const typeMap = {};
+
+  // 1) /categories 页面
+  try {
+    const body = fetchHtml(siteGayporn + "/categories", homeRefererGayporn);
+    const doc = documentOf(body);
+    const anchors = collect(
+      doc,
+      (node) => node.tag === "a" && attribute(node, "href").indexOf("/categories/") === 0,
+      400
+    );
+    for (const anchor of anchors) {
+      const id = categorySlugOfHrefGayporn(attribute(anchor, "href"));
+      const name = truncate(nodeText(anchor) || attribute(anchor, "title"), 40);
+      if (id === "" || name === "" || seen.has(id)) continue;
+      seen.add(id);
+      items.push({ id: id, name: name });
+      typeMap[id] = "category";
+    }
+  } catch (error) {
+    host.log(siteName + " gayporn categories 取失败：" + errorText(error));
   }
+
+  // 2) /tags 页面（字母分页 A-Z）
+  try {
+    const body = fetchHtml(siteGayporn + "/tags", homeRefererGayporn);
+    const doc = documentOf(body);
+    const anchors = collect(
+      doc,
+      (node) => node.tag === "a" && attribute(node, "href").indexOf("/tags/") === 0,
+      800
+    );
+    for (const anchor of anchors) {
+      const href = attribute(anchor, "href");
+      const match = /\/tags\/([A-Za-z0-9-]{1,80})\/?$/.exec(href);
+      if (!match) continue;
+      const id = match[1].toLowerCase();
+      const name = truncate(nodeText(anchor) || attribute(anchor, "title"), 40);
+      if (id === "" || name === "" || seen.has(id)) continue;
+      seen.add(id);
+      items.push({ id: id, name: name });
+      typeMap[id] = "tag";
+    }
+  } catch (error) {
+    host.log(siteName + " gayporn tags 取失败：" + errorText(error));
+  }
+
+  // 缓存类型映射
+  try {
+    host.cacheSet(categoryTypeCacheKey, JSON.stringify(typeMap), categoryTypeCacheTTL);
+  } catch (error) {
+    host.log(siteName + " gayporn 类型缓存写入失败：" + errorText(error));
+  }
+
   return items;
 }
 
@@ -634,29 +739,71 @@ function detailFieldsPorngay(body) {
   };
 }
 
+function jsonLdVideo(body) {
+  const text = htmlUnescape(String(body));
+  const blocks = text.match(/<script[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi) || [];
+  for (const block of blocks) {
+    const inner = /<script[^>]*>([\s\S]*?)<\/script>/i.exec(block);
+    if (!inner) continue;
+    let data = null;
+    try {
+      data = JSON.parse(inner[1]);
+    } catch (error) {
+      continue;
+    }
+    const graph = data && Array.isArray(data["@graph"]) ? data["@graph"] : [data];
+    for (const node of graph) {
+      if (node && String(node["@type"]) === "VideoObject") return node;
+    }
+  }
+  return null;
+}
+
+function pickMp4(body) {
+  const text = htmlUnescape(String(body));
+  const urls = [];
+  const pattern = /https:\/\/[^"'<>\\\s]+?\.mp4/gi;
+  let match;
+  while ((match = pattern.exec(text)) !== null) {
+    const url = match[0];
+    if (/\/preview\//i.test(url)) continue;
+    if (urls.indexOf(url) < 0) urls.push(url);
+  }
+  if (urls.length === 0) return "";
+  const rank = (url) => {
+    if (/_720\.mp4$/i.test(url)) return 0;
+    if (/_1080\.mp4$/i.test(url)) return 1;
+    if (/_480\.mp4$/i.test(url)) return 2;
+    if (/_240\.mp4$/i.test(url)) return 3;
+    return 4;
+  };
+  urls.sort((left, right) => rank(left) - rank(right));
+  return urls[0];
+}
+
 function detailFieldsGayporn(body) {
-  const doc = documentOf(body);
+  const video = jsonLdVideo(body);
   const categories = [];
   const tags = [];
   const models = [];
-  const categoryNodes = collect(doc, (node) => node.tag === "a" && attribute(node, "href").indexOf("/categories/") === 0);
-  for (const node of categoryNodes) categories.push(truncate(nodeText(node), 40));
-  const tagNodes = collect(doc, (node) => node.tag === "a" && attribute(node, "href").indexOf("/tags/") === 0);
-  for (const node of tagNodes) tags.push(truncate(nodeText(node), 40));
-  const modelNodes = collect(doc, (node) => node.tag === "a" && attribute(node, "href").indexOf("/pornstars/") === 0);
-  for (const node of modelNodes) models.push(truncate(nodeText(node), 40));
-  const videoUrl = "";
-  const altUrl = "";
-  const preview = "";
-  const scripts = collect(doc, (node) => node.tag === "script");
-  for (const script of scripts) {
-    const text = nodeText(script);
-    if (text.indexOf("video_url") >= 0) {
-      const match = /video_url\s*:\s*['"]([^'"]+)['"]/i.exec(text);
-      if (match) return { title: "", categories, tags, models, videoUrl: match[1], altUrl: "", preview: "" };
+  let title = "";
+  let preview = "";
+  if (video) {
+    title = truncate(video.name, 512);
+    preview = /^https?:\/\//i.test(video.thumbnailUrl) ? video.thumbnailUrl : "";
+    const genre = video.genre;
+    if (Array.isArray(genre)) {
+      for (const name of genre) categories.push(truncate(name, 40));
+    } else if (typeof genre === "string" && genre !== "") {
+      categories.push(truncate(genre, 40));
     }
+    if (typeof video.keywords === "string") {
+      for (const name of splitNames(video.keywords)) tags.push(name);
+    }
+    const author = video.author && video.author.name ? video.author.name : "";
+    if (author !== "") models.push(truncate(author, 40));
   }
-  return { title: "", categories, tags, models, videoUrl, altUrl, preview };
+  return { title: title, categories: categories, tags: tags, models: models, videoUrl: pickMp4(body), altUrl: "", preview: preview };
 }
 
 function detailFields(body, site) {
@@ -736,7 +883,14 @@ module.exports = {
     let allItems = [];
     let hasMore = false;
     for (const site of ["porngay", "gayporn"]) {
-      const body = fetchHtml(baseUrlOf(site) + listPath(value, page, site), refererOf(site));
+      if (site === "porngay" && gaypornCategoryType(value) === "tag") continue;
+      let body = "";
+      try {
+        body = fetchHtml(baseUrlOf(site) + listPath(value, page, site), refererOf(site));
+      } catch (error) {
+        host.log(siteName + " " + site + " 分类 " + value + " 第 " + page + " 页取失败：" + errorText(error));
+        continue;
+      }
       const items = dramasOf(body, categoryNameOf(value), site);
       const signature = signatureOf(items);
       const repeated = previous !== null && previous.page === page - 1 && previous.signature === signature;
@@ -755,7 +909,13 @@ module.exports = {
     let allItems = [];
     let hasMore = false;
     for (const site of ["porngay", "gayporn"]) {
-      const body = fetchHtml(baseUrlOf(site) + searchPath(keyword, page, site), refererOf(site));
+      let body = "";
+      try {
+        body = fetchHtml(baseUrlOf(site) + searchPath(keyword, page, site), refererOf(site));
+      } catch (error) {
+        host.log(siteName + " " + site + " 搜索「" + keyword + "」第 " + page + " 页取失败：" + errorText(error));
+        continue;
+      }
       const items = dramasOf(body, "", site);
       hasMore = hasMore || hasMorePages(body, page, items.length, site);
       allItems = allItems.concat(items);

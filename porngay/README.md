@@ -24,12 +24,13 @@
 
 ### gayporn.com
 
-- 目录：`/newest`、`/best`、`/categories/<slug>`，分页用查询参数 `?page=N`（如 `/newest?page=2`），每页 40 条。卡片是 `a.th.th-p[href^="/video/"]`，标题在内部的 `.title`/`.th-title`，封面是内部的 `img`，时长在 `.th-duration`/`.duration`，播放量在 `.views`。
-- 分页判末页：页脚有 `Last` 链接含 `page=N` 取最大值。
-- 搜索：搜索框提交后跳回首页，用关键词转 slug（小写连字符）拼 `/search/<slug>`，分页同样用 `?page=N`。
-- 分类列表取自 `/categories` 页的 `a[href^="/categories/"]`，数量约 80 个。
-- 详情：`/video/<slug>`，slug 无尾部数字 id；页面为 HTML 结构，分类/标签/演员分别在 `/categories/`、`/tags/`、`/pornstars/` 链接里；播放器地址在页面 script 里的 `video_url` 字段（单引号/双引号）。
-- 播放：取到的 `video_url` 直接是 mp4 直链，带 Referer 请求。
+- 目录：`/newest`、`/categories/<slug>`、`/tags/<slug>`，分页用查询参数 `?page=N`（如 `/newest?page=2`）。站点已无 `/best`、`/top`（均 404），模块里的「最佳」也落到 `/newest`。
+- 列表卡片是 `article.u-card`，视频链接在内部的 `a.u-card-link[href^="/video/"]`；标题取链接 `title`，封面取 `img.u-card-media-img` 的 `src`，时长取卡片上的 `data-duration`（秒，换算成 `mm:ss`），频道取 `a[href^="/channels/"]`。页面里还有 `u-best-of-list` 推荐横条，只取 `div[data-card-list]` 主列表，不混入推荐位。
+- 分页判末页：把页脚 `u-pagination` 里所有 `href` 带 `page=N` 的链接取最大值；标签页没有 `Last` 链接，但同样有 1/2/3/4 页码。
+- 搜索：搜索框模板是 `/search?query=__TERM__`，所以用 `/search?query=<encodeURIComponent(关键词)>`，分页追加 `&page=N`；旧的 `/search/<slug>` 已 404。
+- 分类列表取自 `/categories` 页的 `a[href^="/categories/"]`；`/tags` 页里既有 `/categories/...` 也有真正的 `/tags/...`，两类都合并进分类列表，并把 slug→category/tag 的类型缓存 12 小时，浏览时按类型拼 `/categories/` 或 `/tags/`。纯标签的分类只走 gayporn，不去请求 porngay（那边必然 404）。
+- 详情：`/video/<slug>`，slug 无尾部数字 id。标题、分类、关键词取页面里的 `ld+json` `VideoObject`（`name`、`genre`、`keywords`、`author.name`、`thumbnailUrl`）。
+- 播放：站点已改成 Astro 播放器，页面没有 `video_url` 字段；播放地址在播放器 props 的 `"mp4":[[0,"...240.mp4"],[0,"...480.mp4"],[0,"...720.mp4"],[0,"...1080.mp4"]]` 里（`hls` 是同一文件的模板地址）。模块把这些 URL 取出后优先 720p，其次 1080p/480p/240p；实测带 Referer 请求会 302 到 `ahcdn.com` 的签名直链并返回 206。
 
 ### 合并策略
 
