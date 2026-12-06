@@ -94,16 +94,16 @@
     {
       "id": "javboys",
       "name": "JavBoys",
-      "version": "0.1.5",
+      "version": "0.1.6",
       "description": "日本 · 韩国 · 欧美男同影片，按分类浏览与搜索",
       "api": 1,
       "adult": true,
       "repo": "jqk4388/guoapp-modules-private",
-      "tag": "javboys-v0.1.5",
+      "tag": "javboys-v0.1.6",
       "path": "javboys",
       "sha256": {
-        "manifest.json": "9569acd9c92d3b09f68f9f5ff9a80c13c39501479cb696da6aed4d97d9d267b4",
-        "main.js": "212b1e21dbac82d6dc66d63991120d09070fade46ab021ea3f627f99cee3a2d1"
+        "manifest.json": "112a4936d04ea61b645e9e40e8e9aa4603d74793ca249dd2ad650406d3dd8d41",
+        "main.js": "e99051ac7609cfd511aec880b4a4359a06ea3b9aa20393338e7f15527468b3d9"
       }
     },
     {
