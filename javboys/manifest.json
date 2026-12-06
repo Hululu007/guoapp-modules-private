@@ -1,7 +1,7 @@
 {
   "id": "javboys",
   "name": "JavBoys",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "日本 · 韩国 · 欧美男同影片，按分类浏览与搜索",
   "runtime": "js",
   "api": 1,
@@ -9,6 +9,13 @@
   "hosts": [
     "javboys.tv",
     "www.javboys.tv",
+    "streamtape.com",
+    "www.streamtape.com",
+    "*.streamtape.com",
+    "*.tnmr.org",
+    "loritrainingstate.com",
+    "*.loritrainingstate.com",
+    "*.cloudwindow-route.com",
     "gayporntube.net",
     "www.gayporntube.net",
     "*.gayporntube.net",
