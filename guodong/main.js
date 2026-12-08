@@ -1018,7 +1018,7 @@ module.exports = {
     const body = payload && typeof payload === "object" ? payload : {};
     if (name === "" || name === "status") return accountStatus();
     if (name === "login" || name === "register") {
-      const account = trimText(body.account || body.username || body.email || body.name);
+      const account = trimText(body.identifier || body.account || body.username || body.email || body.name);
       const password = text(body.password);
       if (account === "" || password === "") throw new Error("请填写果洞短剧账号与密码");
       signIn(account, password);

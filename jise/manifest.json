@@ -1,7 +1,7 @@
 {
   "id": "jise",
   "name": "基色短剧",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "真人剧 · AI 剧 · 账号登录 · 自动签到 · 金币解锁",
   "runtime": "js",
   "api": 1,

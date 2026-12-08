@@ -805,11 +805,11 @@ function unlockEpisode(sourceId, episodeId) {
   account(command, payload) {
     const name = String(command || "").trim();
     const input = payload && typeof payload === "object" ? payload : {};
-    if (name === "status") {
+    if (name === "" || name === "status") {
       return accountStatus();
     }
     if (name === "login") {
-      const account = String(input.account || input.userName || input.username || "").trim();
+      const account = String(input.identifier || input.account || input.userName || input.username || "").trim();
       const password = String(input.password || "");
       if (account === "" || password === "") {
         throw new Error("请输入基色短剧的账号和密码");
