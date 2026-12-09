@@ -5,6 +5,9 @@ const embedPagePrefix = "https://www.gayporntube.net/embed/";
 const embedScheme = "javboys-embed://";
 const slugPattern = /^[A-Za-z0-9._~%-]{1,300}$/;
 const declaredHosts = [
+  "my3cloud.com",
+  "www.my3cloud.com",
+  "*.my3cloud.com",
   "javboys.tv",
   "www.javboys.tv",
   "gayporntube.net",
@@ -596,7 +599,7 @@ function playerIn(body) {
   return match ? match[0].replace(/[\\.,;]+$/, "") : "";
 }
 
-const doodHosts = ["playmogo.com", "dood.to", "dood.watch", "doodstream.com", "dood.so", "ds2play.com"];
+const doodHosts = ["playmogo.com", "dood.to", "dood.watch", "doodstream.com", "dood.so", "ds2play.com", "my3cloud.com"];
 
 function isPlayerContainer(node) {
   const tokens = classTokens(node);
@@ -611,7 +614,7 @@ function playerLabel(address) {
   if (/1069jp|lulustream/i.test(name)) {
     return "LuluStream";
   }
-  if (/playmogo|dood|ds2play|hgcloud|luluvdo/i.test(name)) {
+  if (/playmogo|dood|ds2play|hgcloud|luluvdo|my3cloud/i.test(name)) {
     return "DOOD";
   }
   if (/1069\.website|jgvcdn|byse/i.test(name)) {
@@ -685,7 +688,7 @@ function fetchPlayerPage(address, referer) {
     headers,
     followRedirects: true,
     anyStatus: true,
-    timeoutMs: 20000,
+    timeoutMs: 40000, // VOE 嵌入页从部分地区出口要 20s 以上才返回
     limit: 4 << 20,
   });
   const finalUrl = address;
@@ -1056,6 +1059,9 @@ function resolvePlayer(address, referer, depth) {
     if (media !== "") {
       return { media, referer: address, reason: "" };
     }
+    if (/captcha-player|turnstile|g-recaptcha/i.test(body)) {
+      return { media: "", referer: "", reason: name + " 要求人机验证（当前网络出口被 DoodStream 限制），换一条线路" };
+    }
     if (pass) {
       return { media: "", referer: "", reason: name + " 的 pass_md5 没有取到直链" };
     }
@@ -1106,13 +1112,86 @@ function metaContent(body, property) {
   return other ? clean(other[1]) : "";
 }
 
+// 详情页正文区：main.site-main > .single-detail，里面依次是播放器、.views、.description(h1.title + .post-info + .description-content)。
+// 页面下方"相关影片"的卡片也带 .video-categories/.video-tags/.time-desc，详情字段必须限定在 .single-detail 里取，
+// 否则会把第一部相关影片的分类、演员、时长当成当前影片的。
+function mainDetailNode(doc) {
+  return first(doc, (node) => hasClass(node, "single-detail"));
+}
+
+function detailMetaEntries(node) {
+  // .post-info 下每个 span.meta 是一行 "포르노 스타 ： <a>演员</a>…" / "크리에이터 ： <a>片商</a>…"
+  const actors = [];
+  const makers = [];
+  if (!node) {
+    return { actors, makers };
+  }
+  const postInfo = first(node, (child) => hasClass(child, "post-info"));
+  const metas = postInfo ? collect(postInfo, (child) => hasClass(child, "meta") && !hasClass(child, "meta-info"), 8) : [];
+  for (const meta of metas) {
+    const labelNode = first(meta, (child) => hasClass(child, "meta-info"));
+    const label = labelNode ? clean(nodeText(labelNode)) : "";
+    const target = /포르노\s*스타|porn\s*star|actor|model/i.test(label) ? actors : makers;
+    for (const anchor of collect(meta, (child) => child.tag === "a", 12)) {
+      const name = clean(nodeText(anchor));
+      if (name === "" || target.indexOf(name) >= 0 || Array.from(name).length > 40) {
+        continue;
+      }
+      target.push(name);
+    }
+  }
+  // 兜底：没有标签文字时按链接区分，/tag/ 是演员，/category/ 是片商。
+  if (actors.length === 0 && makers.length === 0) {
+    for (const anchor of collect(node, (child) => child.tag === "a" && /\/(tag|category)\//i.test(attribute(child, "href")), 24)) {
+      const name = clean(nodeText(anchor));
+      if (name === "") {
+        continue;
+      }
+      const target = /\/tag\//i.test(attribute(anchor, "href")) ? actors : makers;
+      if (target.indexOf(name) < 0) {
+        target.push(name);
+      }
+    }
+  }
+  return { actors, makers };
+}
+
+function detailDescription(node) {
+  if (!node) {
+    return "";
+  }
+  const content = first(node, (child) => hasClass(child, "description-content"));
+  const paragraphs = [];
+  if (content) {
+    for (const paragraph of collect(content, (child) => child.tag === "p" || child.tag === "li", 40)) {
+      const text = clean(nodeText(paragraph));
+      if (text !== "" && !/^더보기\s*[:：]?$/i.test(text) && paragraphs.indexOf(text) < 0) {
+        paragraphs.push(text);
+      }
+    }
+  }
+  if (paragraphs.length === 0 && content) {
+    const text = clean(nodeText(content)).replace(/^더보기\s*[:：]\s*/i, "");
+    if (text !== "") {
+      paragraphs.push(text);
+    }
+  }
+  return truncate(paragraphs.join("\n"), 1500);
+}
+
 function detailPage(slug) {
   const address = site + "/" + slug + "/";
   const response = host.fetchText({ url: address, referer: site + "/" });
   const body = response.body;
   const doc = documentOf(body);
-  const headings = collect(doc, (node) => node.tag === "h1", 2);
-  let title = headings.length > 0 ? clean(nodeText(headings[0])) : "";
+  const main = mainDetailNode(doc);
+  const scope = main || doc;
+  const mainTitle = first(scope, (node) => node.tag === "h1");
+  let title = mainTitle ? clean(nodeText(mainTitle)) : "";
+  if (title === "") {
+    const headings = collect(doc, (node) => node.tag === "h1", 2);
+    title = headings.length > 0 ? clean(nodeText(headings[0])) : "";
+  }
   if (title === "") {
     title = metaContent(body, "og:title").replace(/\s*[|｜]\s*[^|｜]*$/, "").trim();
   }
@@ -1127,38 +1206,27 @@ function detailPage(slug) {
       cover = "";
     }
   }
-  const categories = [];
-  const categoryBlock = first(doc, (node) => hasClass(node, "video-categories"));
-  if (categoryBlock) {
-    for (const anchor of collect(categoryBlock, (node) => node.tag === "a", 10)) {
-      const name = clean(nodeText(anchor));
-      if (name !== "" && categories.indexOf(name) < 0) {
-        categories.push(name);
-      }
-    }
+  if (cover === "" && main) {
+    cover = cardCover(main);
   }
-  const tags = [];
-  const tagBlock = first(doc, (node) => hasClass(node, "video-tags"));
-  if (tagBlock) {
-    for (const anchor of collect(tagBlock, (node) => node.tag === "a", 16)) {
-      const name = clean(nodeText(anchor));
-      if (name !== "" && tags.indexOf(name) < 0) {
-        tags.push(name);
-      }
-    }
-  }
-  let duration = "";
-  const durationNodes = collect(doc, (node) => hasAnyClass(node, ["time-desc", "video-info-meta", "info-meta", "duration"]), 8);
-  for (const node of durationNodes) {
-    const text = durationText(clean(nodeText(node)));
-    if (text !== "") {
-      duration = text;
-      break;
-    }
-  }
-  const intro = categories.length > 0 || tags.length > 0
-    ? "分类：" + categories.join(" / ") + (tags.length > 0 ? "。演员：" + tags.join("、") : "")
+  const meta = detailMetaEntries(main);
+  const actors = meta.actors.slice(0, 12);
+  const categories = meta.makers.slice(0, 6);
+  // 详情页正文没有时长，相关卡片的 .time-desc 不是当前影片的，这里不取，交给列表数据保留。
+  const duration = "";
+  const description = detailDescription(main);
+  const intro = categories.length > 0 || actors.length > 0
+    ? "片商：" + categories.join(" / ") + (actors.length > 0 ? "。演员：" + actors.join("、") : "")
     : "";
+  const tags = categories.concat(actors).filter((entry, index, all) => all.indexOf(entry) === index).slice(0, 12);
+  const descParts = [];
+  if (intro !== "") {
+    descParts.push(intro);
+  }
+  if (description !== "") {
+    descParts.push(description);
+  }
+  const desc = descParts.join("\n");
   return {
     body,
     drama: {
@@ -1167,13 +1235,13 @@ function detailPage(slug) {
       sourceId: slug,
       title: truncate(title, 512),
       name: truncate(title, 512),
-      desc: intro,
+      desc: truncate(desc, 1600),
       intro,
       cover,
       coverUrl: cover,
       channelName: siteName,
       categoryName: categories.length > 0 ? categories[0] : "",
-      tags: categories.concat(tags).filter((entry, index, all) => all.indexOf(entry) === index).slice(0, 12),
+      tags,
       remark: duration,
       duration,
       sourceUrl: address,

@@ -1,7 +1,7 @@
 {
   "id": "javboys",
   "name": "JavBoys",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "日本 · 韩国 · 欧美男同影片，按分类浏览与搜索",
   "runtime": "js",
   "api": 1,
@@ -65,7 +65,10 @@
     "cdn-centaurus.com",
     "*.cdn-centaurus.com",
     "portfoliodigital.cyou",
-    "*.portfoliodigital.cyou"
+    "*.portfoliodigital.cyou",
+    "my3cloud.com",
+    "www.my3cloud.com",
+    "*.my3cloud.com"
   ],
   "capabilities": [
     "search"
