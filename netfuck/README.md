@@ -14,7 +14,7 @@
 
 - 目录和搜索走站点的 WordPress 列表页（`/` 首页、`/category/<分类>/`、`/?s=<关键词>`），分页形如 `/category/movies/page/2/`，分类 id 允许带子路径（例如 `coat/ckオリジナル`）。首页不吐翻页链接时按满页推定还有下一页，并用 `?paged=N` 兜底；同一页内容重复就停。
 - 站点文章量很大（十余万），只用列表页和搜索，不拉全量目录。
-- 详情页的播放器是第三方嵌入页（`gayporntube.net/embed/<id>`），也可能是页面里的 `<video>` 直链。模块先取播放器地址，再在播放器页里解出 `get_file` 的 mp4（也认 `file`、`sources`、`.m3u8`）；播放器换到未声明的域名时，报错会直接写出那个域名。
+- 详情页的播放器是 `div.video-player[data-src]` 里的第三方嵌入页（StreamTape、VOE（hypeboy.link）、DOOD（my3cloud.com）、BYSE（1069.website）），也可能是页面里的 `<video>` 直链。播放链路与 javboys 模块同步：StreamTape 执行嵌入页脚本表达式算出 `get_video` 直链 → VOE 解码嵌入页 `application/json` 配置得到 HLS → LuluStream → DOOD（`pass_md5`；嵌入页要求人机验证时提示换线路）→ 嵌入 → BYSE（接口带 PoW 与加密，只能排最后）。选中的线路解析失败时自动顺延到下一条；播放器换到未声明的域名时，报错会直接写出那个域名。
 - 该嵌入页对 `Referer` 有白名单：只能是 javboys、gaypornhot、netfuck 这几个站域，所以请求时固定带本站 `Referer`；播放直链再用嵌入站自己的 `Referer` 请求。
 - 站点对 TLS 指纹敏感（普通 HTTP 客户端握手阶段就被重置）。清单开 `browserFingerprint` 后，`hosts` 里声明的域名都走应用的 Chrome 指纹通道；共享的嵌入域名放 `hosts` 不放 `aliases`，标识不冲突，三个站源可以同时安装（需要 2.0.3+115 及以后的应用）。
 - 直链带 `v-acctoken` 时效签名，每次播放都重新解析，不缓存播放地址。
