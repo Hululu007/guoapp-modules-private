@@ -30,44 +30,37 @@
 
 ## 播放
 
-**果洞在应用内播不了，正确用法是「复制链接」到浏览器看。**
-
-详情页底部有一个 **复制链接** 按钮（应用对带 `drama.sourceUrl` 的站源会自动显示），复制下来的是
-
-```
-https://jellyhollow.com/#/video/<collectionId>
-```
-
-粘到浏览器（Edge / Chrome）里打开，用站点自己的 Aliplayer 播放。第一次要在这里登录站点账号。
+**0.5.0 起果洞可以在应用内直接播放**（需要 App 已带上 PES 解密代理，见下文）。详情页底部的 **复制链接**
+按钮仍然保留，浏览器里也能用站点自己的播放器看。
 
 - 分集地址是 hash 路由：`https://jellyhollow.com/#/play/<collectionId>?ep=<episodeIndex>`（`ep` 是 **0 基**）。
-- 直接点「立即播放」会看到「果洞片源为阿里云私有加密，App 内解码不了…」的提示，这是预期行为，不是故障。
-- 简介里也会带一行同样的提示，方便第一次用的人知道去哪看。
+- 老版本 App 没有 PES 解密能力，模块会照旧提示「果洞片源为阿里云私有加密，当前 App 版本解不了…」并给出复制链接，这是预期行为。
 
-### 为什么原生播不了：阿里云私有加密 + ExoPlayer 解析不过
+### 双镜像站自动择优
 
-1. `GetPlayInfo` 只给出 `Encrypt=1 / EncryptType=AliyunVoDEncryption` 的 HLS，m3u8 里是
+- 站点有 `jellyhollow.com`（接口 `api.jellyhollow.com`）和 `jellyhollow.cn`（接口 `api.jellyhollow.cn`）两个镜像，接口路径完全一致。
+- 模块第一次运行时对两个站点各发一个轻量请求（`/banners`）比速，取最快成功的作为当前站点，结果缓存 12 小时。
+- 当前站点请求失败（超时、连接被重置、返回非 JSON）时自动切到另一个镜像重试一次，成功就把它记为新的当前站点。
+- 登录状态失效（`401`）时清掉本地会话重新登录再试一次。
 
-   ```
-   #EXT-X-KEY:MEATHOD=AES-128,URI="<base64 密文>",meta_hash="…"
-   ```
+### 阿里云私有加密的解法
 
-   `MEATHOD` 是站点/阿里云的拼写错误，Aliplayer 容忍，ExoPlayer 严格匹配 `METHOD=` 直接把清单判成损坏
-   （`ERROR_CODE_PARSING_MANIFEST_MALFORMED … Couldn't match METHOD=`）。
-2. 分片是「TS 框架完好 + ES 载荷加密」：每 188 字节都有 `0x47` 同步头、首包是明文 PAT/PMT，但载荷是密的，
-   不是标准 AES-128 整段加密，ffmpeg 报 `channel element N.M is not allocated`。
-3. 浏览器网络面板从头到尾**没有一次 key 请求**，密钥由 Aliplayer 用 playauth 里的 `AuthInfo` 在页面内派生后
-   直接写进 MSE（明文只存在于 `blob:` 缓冲里）。全站 180 部采样只有 `playMode=aliyun-vod`，没有任何标准 HLS 线路。
-4. App 侧 `libduanju_core.so` 里 `aliyun` / `playauth` 命中 0，也没有集成阿里云播放器。
+果洞片源是阿里云私有加密（`EncryptType=AliyunVoDEncryption`）：TS 分片的框架是明文，但每个 PES 包的载荷
+用 AES-128-CBC（IV 全 0）加密，密钥不在网络上传输，由 Aliplayer 在页面内派生。模块按 Aliplayer 2.37.8 的
+算法离线复现了派生过程：
 
-### 原生取流链路（模块保留，供支持阿里云私有加密的播放器使用）
+1. `POST /api/videos/<collectionId>/episodes/<episodeIndex>/play-auth` 取 `playAuth`（base64 JSON，含阿里云 STS 临时凭据）。
+2. 随机生成 16 位字符串 `u`，用播放器内置的 512 位 RSA 公钥做 PKCS#1 v1.5 加密，作为 `Rand` 参数。
+3. 带上 `Rand`（以及 `AuthInfo`、`PlayConfig` 等）调阿里云 `GetPlayInfo`；此时每条 `PlayInfo` 会附带
+   `Rand` / `Plaintext`（没有 `Rand` 时只返回播放地址）。
+4. 派生数据密钥：`k1 = md5(u)`，`iv = k1[8..24]`，`s = AES-128-CBC(rand, key=iv, iv=iv)`，
+   `k2 = md5(u + s)[8..24]`，`dataKey = base64decode(AES-128-CBC(plaintext, key=k2, iv=iv))`，得到 16 字节密钥。
+5. 把 m3u8 地址、去掉 `#EXT-X-KEY:MEATHOD=…` 行的播放列表和 `pesKey` 一起交给 App，App 的本地代理在转发
+   TS 分片时逐个 PES 做 AES-128-CBC 解密，ExoPlayer / mpv 就能正常播放。
 
-1. `POST /api/videos/<collectionId>/episodes/<episodeIndex>/play-auth`，`episodeIndex` 是 **0 基**索引（用 `episodeId` 会 404）。
-2. 响应里的 `playAuth` 是 base64(JSON)，含阿里云 STS 临时凭据（`AccessKeyId`、`AccessKeySecret`、`SecurityToken`、`Region`、`VideoMeta.VideoId`）。
-3. 用这组凭据按阿里云 RPC 签名规则（HMAC-SHA1）调 `GetPlayInfo`，取 `video-sh.cloakaigc.com` 上的 m3u8 地址。
-4. 这条链路实现在 `nativeMedia()` 里（当前 `resolveMedia` 不再调用它）。
+RSA、MD5、AES 都在模块里用 `host.md5` / `host.aesCbcDecrypt` 加 BigInt 模幂实现，不依赖页面。
 
-
+### 分集与解锁
 ### 分集与解锁
 
 - 免费集、试看集直接给流；未解锁的集 `play-auth` 返回 `403`，模块转成「该集需要金币或会员解锁后才能播放」。

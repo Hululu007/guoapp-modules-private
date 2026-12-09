@@ -1,22 +1,33 @@
 "use strict";
 
-// 果洞短剧（jellyhollow.com）站源模块
+// 果洞短剧（jellyhollow.com / jellyhollow.cn）站源模块
 //
-// 站点前端是 SPA，全部数据来自 https://api.jellyhollow.com/api，接口返回 { code, data, msg }，code 1 表示成功。
+// 站点前端是 SPA，全部数据来自 https://api.jellyhollow.com/api（镜像 api.jellyhollow.cn/api），
+// 接口返回 { code, data, msg }，code 1 表示成功。两个镜像站按响应速度自动择优，失败自动切换。
 // 播放链路：POST /videos/<collectionId>/episodes/<episodeIndex>/play-auth 取到阿里云 STS 凭据（playAuth），
-// 再用这组临时凭据按阿里云 RPC 签名调 GetPlayInfo，最终拿到 CDN 上的 m3u8 地址。
-// 该 m3u8 是阿里云私有加密流（AliyunVoDEncryption），只能交给支持的播放器解。
+// 再用这组临时凭据按阿里云 RPC 签名调 GetPlayInfo（带 Rand 参数），拿到 CDN 上的 m3u8 地址和 Rand/Plaintext，
+// 按 Aliplayer 的算法离线派生出 16 字节数据密钥；m3u8 + playlist + pesKey 交给 App，
+// 由 App 的本地代理在转发 TS 分片时逐个 PES 做 AES-128-CBC 解密，ExoPlayer/mpv 就能正常播。
 
 const channelName = "果洞短剧";
-const siteOrigin = "https://jellyhollow.com";
-// 果洞的片源是阿里云私有加密（AliyunVoDEncryption）：分片是 TS 载荷级加密，密钥由
-// Aliplayer 在页面内用 playauth 现场派生后直接写进 MSE，网络层既没有 key 请求也没有
-// 明文直链；App 的 ExoPlayer（连 MEATHOD 拼写都解析不了）和 mpv 都无法解码。
-// 所以详情页用 drama.sourceUrl 提供「复制链接」，让用户在浏览器里用站点自己的播放器看。
-const apiOrigin = "https://api.jellyhollow.com/api";
+// 果洞有 .com / .cn 两个镜像站，接口路径一致。模块启动时用一次轻量请求比速，优先走响应快的那个；
+// 当前站点请求失败（超时、连接被重置）时自动切到另一个再试一次。
+const siteCandidates = [
+  { id: "com", site: "https://jellyhollow.com", api: "https://api.jellyhollow.com/api" },
+  { id: "cn", site: "https://jellyhollow.cn", api: "https://api.jellyhollow.cn/api" },
+];
+const sitePickKey = "site-pick";
+const sitePickTtl = 12 * 60 * 60 * 1000;
+// 片源是阿里云私有加密（AliyunVoDEncryption）：TS 分片里的每个 PES 载荷用 AES-128-CBC（IV 全 0）加密，
+// 密钥由站点播放器在页面内派生：随机串 u --RSA(512 位公钥)--> Rand 参数，GetPlayInfo 带上 Rand 后
+// 返回 Rand/Plaintext，再用 MD5 + AES 解出 16 字节密钥。下面按 Aliplayer 2.37.8 的算法离线复现。
 const vodEndpointTemplate = "https://vod.{region}.aliyuncs.com/";
 const userAgent =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/139.0.0.0 Safari/537.36";
+const playerVersion = "2.37.8";
+const randAlphabet = "ABCDEFGHJKMNPQRSTWXYZabcdefhijkmnprstwxyz234567890";
+const randPublicKey = "00870b788b76c262325dc920361086a4c4c06720463be9e4d3f21d3ab84875f4518012c777276c7ed3153cd1eb46e3ca40d651b25584d6fbe0c7cd30f650a59485";
+const randPublicExponent = 65537;
 
 const pageSize = 20;
 const requestTimeout = 25000;
@@ -105,6 +116,86 @@ function writeJson(key, value) {
   }
 }
 
+// ---------------------------------------------------------------- 站点选择
+
+function siteById(id) {
+  for (const candidate of siteCandidates) {
+    if (candidate.id === id) return candidate;
+  }
+  return null;
+}
+
+function siteByIdOrFirst(id) {
+  return siteById(id) || siteCandidates[0];
+}
+
+function pickedSite() {
+  const saved = readJson(sitePickKey) || {};
+  return siteByIdOrFirst(text(saved.id));
+}
+
+function activeSite() {
+  return currentSite || siteCandidates[0];
+}
+
+function rememberSite(site) {
+  currentSite = site;
+  writeJson(sitePickKey, { id: site.id, at: Date.now() });
+}
+
+function probeSite(site) {
+  const started = Date.now();
+  let response;
+  try {
+    response = host.fetch({
+      url: site.api + "/banners",
+      method: "GET",
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        "User-Agent": userAgent,
+        Origin: site.site,
+        Referer: site.site + "/",
+      },
+      timeoutMs: 8000,
+      limit: 1 << 20,
+    });
+  } catch (error) {
+    return { site: site, ok: false, cost: 0, error: error };
+  }
+  const cost = Date.now() - started;
+  const ok = !!response && (number(response.status, 0) === 0 || number(response.status, 200) < 500);
+  return { site: site, ok: ok, cost: cost, error: null };
+}
+
+// 比速：对两个站点各发一个轻量请求，取最快成功的；都失败就保留原顺序。
+function chooseSite(force) {
+  if (!force) {
+    const saved = readJson(sitePickKey) || {};
+    if (siteById(text(saved.id)) && Date.now() - number(saved.at, 0) < sitePickTtl) {
+      currentSite = siteById(text(saved.id));
+      return currentSite;
+    }
+  }
+  const results = [];
+  for (const candidate of siteCandidates) results.push(probeSite(candidate));
+  const usable = results.filter((item) => item.ok).sort((a, b) => a.cost - b.cost);
+  const winner = usable.length > 0 ? usable[0].site : results[0].site;
+  rememberSite(winner);
+  if (usable.length === 0) {
+    for (const item of results) host.log("果洞短剧站点探测失败 " + item.site.id + "：" + errorMessage(item.error));
+  }
+  return winner;
+}
+
+function otherSite(site) {
+  for (const candidate of siteCandidates) {
+    if (candidate.id !== site.id) return candidate;
+  }
+  return null;
+}
+
+let currentSite = null;
+
 // ---------------------------------------------------------------- 接口请求
 
 function queryOf(params) {
@@ -148,19 +239,18 @@ function errorMessage(error) {
   return "果洞短剧网络请求失败";
 }
 
-function apiRequest(path, options) {
-  const opts = options || {};
+function apiRequestOn(site, path, opts) {
   const headers = {
     Accept: "application/json, text/plain, */*",
     "Accept-Language": "zh-CN,zh;q=0.9",
     "User-Agent": userAgent,
-    Origin: siteOrigin,
-    Referer: siteOrigin + "/",
+    Origin: site.site,
+    Referer: site.site + "/",
   };
   const token = text(opts.token);
   if (token !== "") headers.Authorization = "Bearer " + token;
   const request = {
-    url: apiOrigin + path + queryOf(opts.query),
+    url: site.api + path + queryOf(opts.query),
     method: opts.method || "GET",
     headers: headers,
     timeoutMs: requestTimeout,
@@ -174,19 +264,55 @@ function apiRequest(path, options) {
   try {
     response = host.fetch(request);
   } catch (error) {
-    throw new Error(errorMessage(error));
+    const wrapped = new Error(errorMessage(error));
+    wrapped.network = true;
+    throw wrapped;
   }
   let parsed;
   try {
     parsed = JSON.parse(text(response && response.body));
   } catch (error) {
-    throw new Error("果洞短剧接口返回内容无法解析");
+    const wrapped = new Error("果洞短剧接口返回内容无法解析");
+    wrapped.network = true;
+    throw wrapped;
   }
   if (!parsed || typeof parsed !== "object") throw new Error("果洞短剧接口返回内容为空");
   const code = number(parsed.code, 0);
   if (code !== 1 && code !== 0) throw new Error(siteMessage(code, parsed.msg));
   const data = parsed.data;
   return data === undefined || data === null ? {} : data;
+}
+
+// 统一入口：先走当前站点；网络层失败就切到另一个镜像站重试一次；
+// 登录态失效（401）就清掉本地会话重新登录后再试一次。
+function apiRequest(path, options) {
+  const opts = options || {};
+  if (!currentSite) chooseSite(false);
+  const site = activeSite();
+  try {
+    return apiRequestOn(site, path, opts);
+  } catch (error) {
+    const message = text(error && error.message);
+    if (number(error && error.code, 0) === 401 || message.indexOf("登录状态已失效") >= 0) {
+      if (opts.token !== undefined && opts.token !== "") {
+        writeJson(sessionKey, {});
+        const retry = Object.assign({}, opts, { token: ensureToken() });
+        return apiRequestOn(site, path, retry);
+      }
+      throw error;
+    }
+    if (!(error && error.network === true)) throw error;
+    const fallback = otherSite(site);
+    if (!fallback) throw error;
+    host.log("果洞短剧站点 " + site.id + " 请求失败，切换到 " + fallback.id + "：" + limitText(message, 80));
+    try {
+      const data = apiRequestOn(fallback, path, opts);
+      rememberSite(fallback);
+      return data;
+    } catch (second) {
+      throw new Error(errorMessage(second));
+    }
+  }
 }
 
 // ---------------------------------------------------------------- 账号会话
@@ -646,11 +772,15 @@ function tagsOf(detail) {
 }
 
 function playPageUrl(sourceId, index) {
-  return siteOrigin + "/#/play/" + encodeURIComponent(sourceId) + "?ep=" + String(index);
+  return activeSite().site + "/#/play/" + encodeURIComponent(sourceId) + "?ep=" + String(index);
 }
 
 function videoPageUrl(sourceId) {
-  return siteOrigin + "/#/video/" + encodeURIComponent(sourceId);
+  return activeSite().site + "/#/video/" + encodeURIComponent(sourceId);
+}
+
+function nativeDecryptSupported() {
+  return typeof host.supports === "function" && host.supports("pesKey") === true;
 }
 
 function detailOf(sourceId) {
@@ -689,7 +819,7 @@ function detailOf(sourceId) {
       currentEpisode: episodeNo,
       videoUrl: playPageUrl(sourceId, index),
       pageUrl: playPageUrl(sourceId, index),
-      referer: siteOrigin + "/",
+      referer: activeSite().site + "/",
     };
     if (!playable) chapter.vip = true;
     chapters.push(chapter);
@@ -699,7 +829,9 @@ function detailOf(sourceId) {
   const episodeLabel = trimText(episodes && episodes.episodeLabel);
   const remark = [serialText, episodeLabel].filter((piece) => piece !== "").join(" · ");
   const synopsis = limitText(firstLine(info.overview) || firstLine(info.description), 600);
-  const browserHint = "▶ 果洞片源为阿里云私有加密，App 内无法解码。点下方「复制链接」，把链接粘到浏览器里打开即可观看。";
+  const browserHint = nativeDecryptSupported()
+    ? ""
+    : "▶ 当前 App 版本还解不了果洞的阿里云私有加密。点下方「复制链接」，把链接粘到浏览器里打开即可观看；升级 App 后可在 App 内直接播放。";
   const drama = {
     id: host.dramaId(sourceId),
     source: host.source,
@@ -707,7 +839,7 @@ function detailOf(sourceId) {
     title: title,
     name: title,
     desc: synopsis,
-    intro: synopsis === "" ? browserHint : synopsis + "\n\n" + browserHint,
+    intro: browserHint === "" ? synopsis : synopsis === "" ? browserHint : synopsis + "\n\n" + browserHint,
     sourceUrl: videoPageUrl(sourceId),
     cover: text(info.posterPath) || text(info.backdropPath),
     channelName: trimText(creator.displayName) || trimText(creator.nickname),
@@ -859,6 +991,89 @@ function decodePlayAuth(playAuth) {
   return parsed;
 }
 
+// AES-128-CBC（PKCS7）。key/iv 都是 16 字节的 ASCII 片段，密文是 base64。
+function aesDecryptPart(cipherText, keyPart, ivPart) {
+  const data = host.base64Decode(trimText(cipherText));
+  if (!data || data.length === 0 || data.length % 16 !== 0) throw new Error("AES 密文长度无效");
+  const plain = host.aesCbcDecrypt(utf8Bytes(keyPart), utf8Bytes(ivPart), data);
+  const length = plain ? plain.length : 0;
+  if (length === 0) throw new Error("AES 解密结果为空");
+  const pad = plain[length - 1] & 0xff;
+  if (pad < 1 || pad > 16 || pad > length) throw new Error("AES 填充无效");
+  return Array.prototype.slice.call(plain, 0, length - pad);
+}
+
+function md5Hex(input) {
+  return hexOf(host.md5(utf8Bytes(input)));
+}
+
+// 对应 Aliplayer 的 _yekced(u, rand, plaintext)：
+// k1 = md5(u)，iv = k1[8..24)；s = AES(rand, key=iv, iv=iv)；
+// k2 = md5(u + s)[8..24]；dataKey = base64decode(AES(plaintext, key=k2, iv=iv))。
+function dataKeyOf(u, rand, plaintext) {
+  const k1 = md5Hex(u);
+  const iv = k1.slice(8, 24);
+  const s = host.utf8Decode(aesDecryptPart(rand, iv, iv));
+  const k2 = md5Hex(u + s).slice(8, 24);
+  const key = host.base64Decode(host.utf8Decode(aesDecryptPart(plaintext, k2, iv)));
+  if (!key || key.length !== 16) throw new Error("派生出的数据密钥长度异常");
+  return Array.prototype.slice.call(key);
+}
+
+function bytesToBigInt(bytes) {
+  let value = BigInt(0);
+  for (let i = 0; i < bytes.length; i++) value = (value << BigInt(8)) | BigInt(bytes[i] & 0xff);
+  return value;
+}
+
+function bigIntToBytes(value, length) {
+  const out = new Array(length);
+  for (let i = length - 1; i >= 0; i--) {
+    out[i] = Number(value & BigInt(0xff));
+    value >>= BigInt(8);
+  }
+  return out;
+}
+
+function modPow(base, exponent, modulus) {
+  let result = BigInt(1);
+  let b = base % modulus;
+  let e = exponent;
+  while (e > BigInt(0)) {
+    if (e & BigInt(1)) result = (result * b) % modulus;
+    b = (b * b) % modulus;
+    e >>= BigInt(1);
+  }
+  return result;
+}
+
+function randomU() {
+  const raw = host.randomBytes(16);
+  let out = "";
+  for (let i = 0; i < raw.length; i++) out += randAlphabet[(raw[i] & 0xff) % randAlphabet.length];
+  return out;
+}
+
+// 对应 Aliplayer 的 _dnaRekam(u)：用播放器内置的 512 位 RSA 公钥做 PKCS#1 v1.5 加密，得到 GetPlayInfo 的 Rand 参数。
+function randParamOf(u) {
+  const modulus = BigInt("0x" + randPublicKey);
+  const size = 64;
+  const message = utf8Bytes(u);
+  const padLength = size - 3 - message.length;
+  if (padLength < 8) throw new Error("Rand 参数生成失败");
+  const pad = [];
+  while (pad.length < padLength) {
+    const raw = host.randomBytes(padLength - pad.length + 4);
+    for (let i = 0; i < raw.length && pad.length < padLength; i++) {
+      const byte = raw[i] & 0xff;
+      if (byte !== 0) pad.push(byte);
+    }
+  }
+  const em = [0x00, 0x02].concat(pad, [0x00], message);
+  const cipher = modPow(bytesToBigInt(em), BigInt(randPublicExponent), modulus);
+  return base64Of(bigIntToBytes(cipher, size));
+}
+
 function pickStream(list) {
   const streams = Array.isArray(list) ? list : [list];
   let best = null;
@@ -871,6 +1086,9 @@ function pickStream(list) {
       format: trimText(stream.Format),
       durationMs: Math.round(number(stream.Duration, 0) * 1000),
       bitrate: number(stream.Bitrate, 0),
+      encrypted: number(stream.Encrypt, 0) === 1,
+      rand: trimText(stream.Rand),
+      plaintext: trimText(stream.Plaintext),
     };
     if (!best) {
       best = record;
@@ -878,12 +1096,14 @@ function pickStream(list) {
     }
     const preferHls = record.format === "m3u8" && best.format !== "m3u8";
     const sameFormat = record.format === best.format;
-    if (preferHls || (sameFormat && record.bitrate > best.bitrate)) best = record;
+    const preferKeyed = record.encrypted && record.plaintext !== "" && !(best.encrypted && best.plaintext !== "");
+    if (preferHls || preferKeyed || (sameFormat && record.bitrate > best.bitrate)) best = record;
   }
   return best;
 }
 
-function playInfoOf(blob) {
+// GetPlayInfo：带上 Rand 参数后，阿里云会在每条 PlayInfo 里附带 Rand / Plaintext，用来派生数据密钥。
+function playInfoOf(blob, randParam) {
   const region = trimText(blob.Region) || "cn-shanghai";
   const accessKeyId = trimText(blob.AccessKeyId);
   const accessKeySecret = trimText(blob.AccessKeySecret);
@@ -896,10 +1116,14 @@ function playInfoOf(blob) {
   const params = {
     AccessKeyId: accessKeyId,
     Action: "GetPlayInfo",
-    AuthTimeout: "300",
+    AuthTimeout: "7200",
+    Channel: "HTML5",
     Format: "JSON",
-    Formats: "m3u8",
-    ResultType: "Multiple",
+    Formats: "",
+    PlayConfig: JSON.stringify({ PlayDomain: trimText(blob.PlayDomain) || "video-sh.cloakaigc.com", EncryptType: "AliyunVoDEncryption" }),
+    PlayerVersion: playerVersion,
+    Rand: randParam,
+    ReAuthInfo: "{}",
     SecurityToken: securityToken,
     SignatureMethod: "HMAC-SHA1",
     SignatureNonce: hexOf(host.randomBytes(16)),
@@ -909,6 +1133,7 @@ function playInfoOf(blob) {
     Version: "2017-03-21",
     VideoId: videoId,
   };
+  if (trimText(blob.AuthInfo) !== "") params.AuthInfo = trimText(blob.AuthInfo);
   params.Signature = signAliyun(params, accessKeySecret);
   const query = Object.keys(params)
     .map((key) => encodeParam(key) + "=" + encodeParam(params[key]))
@@ -920,7 +1145,12 @@ function playInfoOf(blob) {
     response = host.fetch({
       url: url,
       method: "GET",
-      headers: { Accept: "application/json", "User-Agent": userAgent },
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        "User-Agent": userAgent,
+        Origin: activeSite().site,
+        Referer: activeSite().site + "/",
+      },
       timeoutMs: requestTimeout,
       limit: 4 << 20,
     });
@@ -940,17 +1170,34 @@ function playInfoOf(blob) {
   const picked = pickStream(playInfo);
   if (!picked) throw new Error("果洞短剧该集暂无可播放地址");
   const durationMs = picked.durationMs > 0 ? picked.durationMs : Math.round(number(videoMeta.Duration, 0) * 1000);
-  return { url: picked.url, durationMs: durationMs };
+  return { url: picked.url, durationMs: durationMs, rand: picked.rand, plaintext: picked.plaintext };
+}
+
+// 私有加密的 m3u8 里有一行 #EXT-X-KEY:MEATHOD=AES-128（拼写是错的，且不是标准 HLS 加密），
+// 播放器会忽略它；这里直接取掉，密钥改由 pesKey 字段交给 App。
+function playlistOf(url, referer) {
+  let body = "";
+  try {
+    const response = host.fetchText({ url: url, referer: referer, userAgent: userAgent });
+    body = text(response && response.body);
+  } catch (error) {
+    throw new Error("果洞短剧取播放列表失败：" + errorMessage(error));
+  }
+  if (body.indexOf("#EXTM3U") < 0) throw new Error("果洞短剧播放列表格式异常");
+  return body
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*#EXT-X-KEY:/i.test(line))
+    .join("\n")
+    .trim() + "\n";
 }
 
 // ---------------------------------------------------------------- 播放入口
 
-// 原生取流链路（保留以便 App 日后支持阿里云私有加密时启用）：
-// play-auth -> 阿里云 STS -> GetPlayInfo -> 加密 m3u8。
+// play-auth -> 阿里云 STS -> GetPlayInfo(带 Rand) -> 派生数据密钥 -> { url, playlist, pesKey }。
 function nativeMedia(task) {
   const sourceId = dramaSourceId(task);
   if (sourceId === "") throw new Error("果洞短剧播放信息无效，请刷新详情");
-  const index = chapterIndexOf(task);
+  const index = Math.max(0, chapterIndexOf(task));
   const token = ensureSession();
   const path = "/videos/" + encodeURIComponent(sourceId) + "/episodes/" + index + "/play-auth";
   let data;
@@ -964,23 +1211,44 @@ function nativeMedia(task) {
   const playAuth = text(data && data.playAuth);
   if (playAuth === "") throw new Error("果洞短剧该集暂无可播放地址");
   const blob = decodePlayAuth(playAuth);
-  const picked = playInfoOf(blob);
-  return {
+  const u = randomU();
+  const picked = playInfoOf(blob, randParamOf(u));
+  const media = {
     url: picked.url,
-    referer: siteOrigin + "/",
+    referer: activeSite().site + "/",
     durationMs: picked.durationMs,
   };
+  if (picked.rand !== "" && picked.plaintext !== "") {
+    const key = dataKeyOf(u, picked.rand, picked.plaintext);
+    media.pesKey = base64Of(key);
+    media.playlist = playlistOf(picked.url, media.referer);
+  }
+  return media;
+}
+
+function browserHint(sourceId, index) {
+  return (
+    "果洞片源为阿里云私有加密" +
+    (nativeDecryptSupported() ? "" : "，当前 App 版本解不了") +
+    "。点详情页下方「复制链接」，把 " +
+    playPageUrl(sourceId, index) +
+    " 粘到浏览器里打开即可观看"
+  );
 }
 
 function resolveMedia(task) {
   const sourceId = dramaSourceId(task);
   if (sourceId === "") throw new Error("果洞短剧播放信息无效，请刷新详情");
   const index = Math.max(0, chapterIndexOf(task));
-  throw new Error(
-    "果洞片源为阿里云私有加密，App 内解码不了。点详情页下方「复制链接」，把 " + playPageUrl(sourceId, index) + " 粘到浏览器里打开即可观看"
-  );
+  if (!nativeDecryptSupported()) throw new Error(browserHint(sourceId, index));
+  try {
+    return nativeMedia(task);
+  } catch (error) {
+    const message = limitText(error && error.message, 80);
+    host.log("果洞短剧解密取流失败：" + message);
+    throw new Error("果洞片源取流失败：" + message + "。" + browserHint(sourceId, index));
+  }
 }
-
 // ---------------------------------------------------------------- 导出
 
 module.exports = {
