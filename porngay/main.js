@@ -759,6 +759,17 @@ function jsonLdVideo(body) {
   return null;
 }
 
+function pickHlsMaster(body) {
+  const text = htmlUnescape(String(body));
+  const pattern = /https:\/\/vcdn\d*\.gayporn\.com\/[^"'<>\\\s]*?__TPL_\.mp4[^"'<>\\\s]*/gi;
+  const match = pattern.exec(text);
+  return match ? match[0] : "";
+}
+
+function isHlsTemplate(url) {
+  return /__TPL_\.mp4|\/media=hls/i.test(url);
+}
+
 function pickMp4(body) {
   const text = htmlUnescape(String(body));
   const urls = [];
@@ -767,6 +778,7 @@ function pickMp4(body) {
   while ((match = pattern.exec(text)) !== null) {
     const url = match[0];
     if (/\/preview\//i.test(url)) continue;
+    if (isHlsTemplate(url)) continue;
     if (urls.indexOf(url) < 0) urls.push(url);
   }
   if (urls.length === 0) return "";
@@ -803,7 +815,7 @@ function detailFieldsGayporn(body) {
     const author = video.author && video.author.name ? video.author.name : "";
     if (author !== "") models.push(truncate(author, 40));
   }
-  return { title: title, categories: categories, tags: tags, models: models, videoUrl: pickMp4(body), altUrl: "", preview: preview };
+  return { title: title, categories: categories, tags: tags, models: models, videoUrl: pickMp4(body), altUrl: "", hlsUrl: pickHlsMaster(body), preview: preview };
 }
 
 function detailFields(body, site) {
@@ -813,6 +825,7 @@ function detailFields(body, site) {
 function mediaAddressOf(fields) {
   if (/^https?:\/\//i.test(fields.altUrl)) return fields.altUrl;
   if (/^https?:\/\//i.test(fields.videoUrl)) return fields.videoUrl;
+  if (/^https?:\/\//i.test(fields.hlsUrl)) return fields.hlsUrl;
   return "";
 }
 
@@ -998,6 +1011,25 @@ module.exports = {
       host.log(siteName + " 详情页没有播放地址：" + pageUrl);
       throw new Error(siteName + "没有取到播放地址，可能这部影片已下架");
     }
-    return host.prepareWebMedia({ url: address, referer: pageUrl }, siteName);
+    const media = { url: address, referer: pageUrl };
+    if (isHlsTemplate(address)) {
+      // gayporn.com 的播放地址是 HLS 主列表模板（扩展名叫 .mp4，内容其实是 #EXTM3U），
+      // 必须把列表正文一并交给播放器，否则播放器会按 mp4 渐进式打开，拖动进度条失效。
+      let fetched = null;
+      try {
+        fetched = host.fetchPlaylist({ url: address, referer: refererOf(site) });
+      } catch (error) {
+        host.log(siteName + " 读取 HLS 主列表失败：" + errorText(error));
+        throw new Error(siteName + "读取播放列表失败，请刷新后重试");
+      }
+      const playlist = fetched && typeof fetched.playlist === "string" ? fetched.playlist : "";
+      if (!/^\s*#EXTM3U/.test(playlist)) {
+        throw new Error(siteName + "播放列表无效，请刷新后重试");
+      }
+      media.url = /^https?:\/\//i.test(fetched.url || "") ? fetched.url : address;
+      media.playlist = playlist;
+      if (fetched.durationMs > 0) media.durationMs = fetched.durationMs;
+    }
+    return host.prepareWebMedia(media, siteName);
   },
 };

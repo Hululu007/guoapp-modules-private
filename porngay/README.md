@@ -30,7 +30,7 @@
 - 搜索：搜索框模板是 `/search?query=__TERM__`，所以用 `/search?query=<encodeURIComponent(关键词)>`，分页追加 `&page=N`；旧的 `/search/<slug>` 已 404。
 - 分类列表取自 `/categories` 页的 `a[href^="/categories/"]`；`/tags` 页里既有 `/categories/...` 也有真正的 `/tags/...`，两类都合并进分类列表，并把 slug→category/tag 的类型缓存 12 小时，浏览时按类型拼 `/categories/` 或 `/tags/`。纯标签的分类只走 gayporn，不去请求 porngay（那边必然 404）。
 - 详情：`/video/<slug>`，slug 无尾部数字 id。标题、分类、关键词取页面里的 `ld+json` `VideoObject`（`name`、`genre`、`keywords`、`author.name`、`thumbnailUrl`）。
-- 播放：站点已改成 Astro 播放器，页面没有 `video_url` 字段；播放地址在播放器 props 的 `"mp4":[[0,"...240.mp4"],[0,"...480.mp4"],[0,"...720.mp4"],[0,"...1080.mp4"]]` 里（`hls` 是同一文件的模板地址）。模块把这些 URL 取出后优先 720p，其次 1080p/480p/240p；实测带 Referer 请求会 302 到 `ahcdn.com` 的签名直链并返回 206。
+- 播放：站点已改成 Astro 播放器，页面没有 `video_url` 字段；播放地址在播放器 props 的 `urls` 里：有 `"mp4":[[0,"...240.mp4"],[0,"...480.mp4"],[0,"...720.mp4"],[0,"...1080.mp4"]]` 时模块取这些直链，优先 720p，其次 1080p/480p/240p（带 Referer 请求会 302 到 `ahcdn.com` 的签名直链并返回 206）。很多影片（如 2026-12 实测的 `/video/hunk-malik-rides-...`）只有 `"hls"`，内容是 `https://vcdnNN.gayporn.com/key=...,end=<unix>/media=hls2A/clip=.../multi=.../videoNN/0/00/<md5>__TPL_.mp4` 这样的主列表模板：扩展名叫 `.mp4`，实际返回 `#EXTM3U` 主列表（5 档分辨率，子列表是 `/key=..._720.mp4.m3u8`，分片在 `ipNNNN.ahcdn.com`，带 `#EXT-X-DISCONTINUITY` 的 14 段拼接 VOD）。模块用 `host.fetchPlaylist` 取到主列表正文后连同 `playlist` 一起交给播放器，播放器按 HLS 打开（0.2.2 之前直接把这个 `.mp4` 地址当渐进式 mp4 打开，Android 上会先失败再退到 mpv，表现为进度条拖不动）；`media=`、`clip=`、`multi=` 任何一项改动都会 403 `Wrong key`，所以不拆子列表，直接用主列表让播放器按清晰度设置自选。
 
 ### 合并策略
 
@@ -38,3 +38,4 @@
 - 分类按名称去重合并（不区分大小写），显示统一分类列表，不标注来源站点。
 - 目录/搜索/详情/播放自动按 slug 识别所属站点并走对应解析路径。
 - 版本 0.2.0：新增 gayporn.com 支持，模块重命名为 "PornGay + GayPorn"。
+- 版本 0.2.2：gayporn.com 只有 `hls` 的影片改为按 HLS 主列表交给播放器（附 `playlist`），修复进度条拖不动；`pickMp4` 不再把 `__TPL_.mp4` 模板当成 mp4 直链。porngay.com 的 `/get_file/` 直链实测支持 Range（206，`moov` 在文件头，302 两跳后到 `nvmsNN-x.cdn.privatehost.com`），拖动正常。
