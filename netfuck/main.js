@@ -4,6 +4,8 @@ const embedReferer = "https://www.gayporntube.net/";
 const embedPagePrefix = "https://www.gayporntube.net/embed/";
 const embedScheme = "netfuck-embed://";
 const slugPattern = /^[A-Za-z0-9._~%-]{1,300}$/;
+// 详情标识允许电影路径（movies/<slug>），普通视频仍是单段 slug。
+const sourceIdPattern = /^(?:movies\/)?[A-Za-z0-9._~%-]{1,300}$/;
 const declaredHosts = [
   "my3cloud.com",
   "www.my3cloud.com",
@@ -68,20 +70,33 @@ const declaredHosts = [
   "portfoliodigital.cyou",
   "*.portfoliodigital.cyou",
 ];
-const categoriesList = [
-  { id: "", name: "最新" },
-  { id: "movies", name: "影片" },
-  { id: "featured", name: "精选" },
-  { id: "onlyfans", name: "OnlyFans" },
-  { id: "myfans", name: "MyFans" },
-  { id: "hunk-channel", name: "Hunk Channel" },
-  { id: "coat/ck%e3%82%aa%e3%83%aa%e3%82%b8%e3%83%8a%e3%83%ab", name: "CK 原创" },
-  { id: "western-gay-porn-hd", name: "欧美" },
-  { id: "mens-rush-tv", name: "Men's Rush.TV" },
-  { id: "ko", name: "韩国" },
-  { id: "future-boy", name: "Future Boy" },
-  { id: "exfeed", name: "EXFEED" },
+const listingPath = "/videos/";
+const moviesPath = "/movies/";
+const oldMoviesPath = "/category/movies/";
+const rankingPeriods = {
+  "rank-today": "today",
+  "rank-week": "this-week",
+  "rank-month": "this-month",
+  "rank-last-month": "last-month",
+  "rank-top-100": "top-100",
+};
+const specialCategories = [
+  { id: "", name: "最新视频" },
+  { id: "new-movies", name: "新片" },
+  { id: "old-movies", name: "老片" },
+  { id: "rank-today", name: "排行 · 今日" },
+  { id: "rank-week", name: "排行 · 本周" },
+  { id: "rank-month", name: "排行 · 本月" },
+  { id: "rank-last-month", name: "排行 · 上月" },
+  { id: "rank-top-100", name: "排行 · Top 100" },
 ];
+const studioPrefix = "movies~studio~";
+const categoriesCacheKey = "categories";
+const categoriesCacheTTL = 12 * 60 * 60 * 1000;
+const categoriesEndpoint = site + "/wp-json/wp/v2/categories?per_page=100";
+const studiosEndpoint = site + "/wp-json/wp/v2/jh_movie_studio?per_page=100";
+const taxonomyFields = "&_fields=id,slug,name,parent,count";
+const movieListingNames = ["", "page", "feed", "today", "this-week", "this-month", "last-month", "top-100", "studio"];
 const ignoredCardClasses = ["video-categories", "video-tags", "videopost-inner"];
 const signaturePrefix = "page-signature:";
 const gridPageSize = 6;
@@ -181,14 +196,43 @@ function documentOf(body) {
   return host.parseHtml(body);
 }
 
-function categoryPath(category) {
-  if (category === "") {
-    return "/";
-  }
-  if (!slugPattern.test(category)) {
+function isRankingCategory(category) {
+  return typeof category === "string" && rankingPeriods[category] !== undefined;
+}
+
+function categoryPathSlug(category) {
+  const value = String(category === undefined || category === null ? "" : category).trim();
+  if (!slugPattern.test(value)) {
     return "";
   }
-  return "/category/" + category + "/";
+  return value.replace(/~/g, "/");
+}
+
+function categoryPath(category) {
+  if (category === "") {
+    return listingPath;
+  }
+  if (category === "new-movies") {
+    return moviesPath;
+  }
+  if (category === "old-movies") {
+    return oldMoviesPath;
+  }
+  if (isRankingCategory(category)) {
+    return moviesPath + rankingPeriods[category] + "/";
+  }
+  if (category.indexOf(studioPrefix) === 0) {
+    const slug = category.slice(studioPrefix.length);
+    if (!slugPattern.test(slug)) {
+      return "";
+    }
+    return moviesPath + "studio/" + slug + "/";
+  }
+  const slug = categoryPathSlug(category);
+  if (slug === "") {
+    return "";
+  }
+  return "/category/" + slug + "/";
 }
 
 function pagePath(path, page) {
@@ -278,14 +322,8 @@ function cardNode(node) {
   return collect(node, (child) => hasClass(child, "thumb-video"), 1).length > 0;
 }
 
-function postAddress(node) {
-  const anchors = collect(node, (child) => child.tag === "a" && hasClass(child, "thumb-video"), 1);
-  const anchor = anchors.length > 0 ? anchors[0] : null;
-  let address = anchor ? attribute(anchor, "href") : "";
-  if (address === "") {
-    const anyAnchor = first(node, (child) => child.tag === "a" && attribute(child, "href") !== "");
-    address = anyAnchor ? attribute(anyAnchor, "href") : "";
-  }
+function postFromHref(raw) {
+  const address = clean(raw);
   if (address === "") {
     return null;
   }
@@ -304,15 +342,39 @@ function postAddress(node) {
   if (parsed.hostname !== siteHost()) {
     return null;
   }
-  const path = parsed.path || "/";
-  if (/\/(category|tag|page)\//.test(path) || path === "/") {
+  const path = String(parsed.path || "/").replace(/^\/+/, "").replace(/\/+$/, "");
+  if (path === "") {
     return null;
   }
-  const slug = path.replace(/^\/+/, "").replace(/\/+$/, "");
-  if (!slugPattern.test(slug)) {
+  const segments = path.split("/");
+  if (segments.length > 2) {
     return null;
   }
-  return { slug, url: "https://" + parsed.host + "/" + slug + "/" };
+  if (segments.length === 1) {
+    if (/^(category|tag|page|videos|models|movies|feed)$/i.test(segments[0]) || !slugPattern.test(segments[0])) {
+      return null;
+    }
+    return { slug: segments[0], url: "https://" + parsed.host + "/" + segments[0] + "/" };
+  }
+  // 电影详情页是 /movies/<slug>/，排行榜和列表页（/movies/today/ 等）不是影片。
+  if (segments[0] !== "movies" || movieListingNames.indexOf(segments[1].toLowerCase()) >= 0 || !slugPattern.test(segments[1])) {
+    return null;
+  }
+  return {
+    slug: "movies/" + segments[1],
+    url: "https://" + parsed.host + "/movies/" + segments[1] + "/",
+  };
+}
+
+function postAddress(node) {
+  const anchors = collect(node, (child) => child.tag === "a" && hasClass(child, "thumb-video"), 1);
+  const anchor = anchors.length > 0 ? anchors[0] : null;
+  let address = anchor ? attribute(anchor, "href") : "";
+  if (address === "") {
+    const anyAnchor = first(node, (child) => child.tag === "a" && attribute(child, "href") !== "");
+    address = anyAnchor ? attribute(anyAnchor, "href") : "";
+  }
+  return postFromHref(address);
 }
 
 function cardTitle(node) {
@@ -426,6 +488,71 @@ function parseCards(body) {
     }
   }
   return items;
+}
+
+// 电影/排行榜页（/movies/、/movies/today/ 等）用 article.jh-movies-card，
+// 链接是 /movies/<slug>/，与 /videos/ 的普通视频卡片（.videopost）不同。
+function parseMovieCards(body) {
+  const items = [];
+  const seen = new Set();
+  const cards = collect(documentOf(body), (node) => node.tag === "article" && hasClass(node, "jh-movies-card"));
+  for (const card of cards) {
+    const anchor = first(card, (child) => child.tag === "a" && hasClass(child, "jh-movies-card-link"));
+    if (!anchor) {
+      continue;
+    }
+    const post = postFromHref(attribute(anchor, "href"));
+    if (!post || seen.has(post.slug)) {
+      continue;
+    }
+    const titleNode = first(card, (child) => hasClass(child, "jh-movies-card-title"));
+    const image =
+      first(card, (child) => child.tag === "img" && hasClass(child, "jh-movies-card-image")) ||
+      first(card, (child) => child.tag === "img");
+    let title = clean(attribute(anchor, "aria-label"));
+    if (title === "" && titleNode) {
+      title = clean(nodeText(titleNode));
+    }
+    if (title === "" && image) {
+      title = clean(attribute(image, "alt"));
+    }
+    if (title === "") {
+      title = post.slug.replace(/^movies\//, "");
+    }
+    seen.add(post.slug);
+    const cover = image ? absoluteUrl(attribute(image, "data-src") || attribute(image, "src"), site + "/") : "";
+    const metaNode = first(card, (child) => hasClass(child, "jh-movies-card-meta"));
+    const metaParts = metaNode ? clean(nodeText(metaNode)).split("·") : [];
+    const studio = metaParts.length > 1 ? clean(metaParts[metaParts.length - 1]) : "";
+    const rankNode = first(card, (child) => hasClass(child, "jh-movies-card-rank"));
+    const rankMatch = rankNode ? /([0-9]{1,4})/.exec(clean(nodeText(rankNode))) : null;
+    const drama = {
+      id: host.dramaId(post.slug),
+      source: host.source,
+      sourceId: post.slug,
+      title: truncate(title, 512),
+      name: truncate(title, 512),
+      cover,
+      coverUrl: cover,
+      channelName: siteName,
+      categoryName: studio,
+      sourceUrl: post.url,
+    };
+    if (rankMatch) {
+      drama.badge = "第 " + rankMatch[1] + " 名";
+    }
+    items.push(drama);
+    if (items.length >= 300) {
+      break;
+    }
+  }
+  return items;
+}
+
+function parseListing(body) {
+  // 厂牌页同时有视频区和电影区，优先取站点主列表的视频卡片；/movies/ 系列页只有电影卡片。
+  const videos = parseCards(body);
+  return videos.length > 0 ? videos : parseMovieCards(body);
 }
 
 // ─── 播放器解析链路（与 javboys 模块同步：StreamTape / VOE / LuluStream / DOOD / 嵌入 / BYSE）───
@@ -1303,6 +1430,126 @@ function detailPage(slug) {
   };
 }
 
+function readCachedCategories() {
+  const cached = host.cacheGet(categoriesCacheKey);
+  if (typeof cached !== "string" || cached === "") {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(cached);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+// 分类和厂牌都用站点的 WordPress REST 接口现取，不在模块里写死具体标签。
+function fetchTaxonomy(endpoint) {
+  const raw = [];
+  for (let step = 1; step <= 5; step++) {
+    const response = host.fetchText({ url: endpoint + "&page=" + step + taxonomyFields, referer: site + "/" });
+    let list = null;
+    try {
+      list = JSON.parse(response.body);
+    } catch (error) {
+      break;
+    }
+    if (!Array.isArray(list) || list.length === 0) {
+      break;
+    }
+    for (const entry of list) {
+      raw.push(entry);
+    }
+    if (list.length < 100) {
+      break;
+    }
+  }
+  return raw;
+}
+
+function sortedTaxonomyItems(items) {
+  items.sort((left, right) => {
+    if (right.count !== left.count) {
+      return right.count - left.count;
+    }
+    return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
+  });
+  return items.map((item) => ({ id: item.id, name: item.name }));
+}
+
+function categoryTaxonomyItems(raw) {
+  const byId = {};
+  for (const entry of raw) {
+    const id = String(entry && entry.id);
+    if (id !== "" && id !== "undefined") {
+      byId[id] = entry;
+    }
+  }
+  const pathOf = (entry) => {
+    const slug = clean(entry && entry.slug);
+    if (slug === "") {
+      return "";
+    }
+    const parent = byId[String(entry && entry.parent)];
+    const parentPath = parent ? pathOf(parent) : "";
+    return parentPath === "" ? slug : parentPath + "/" + slug;
+  };
+  const items = [];
+  const seen = new Set();
+  for (const entry of raw) {
+    const count = parseInt(String(entry && entry.count), 10) || 0;
+    if (count <= 0) {
+      continue;
+    }
+    const path = pathOf(entry);
+    if (path === "" || path === "movies" || seen.has(path)) {
+      continue; // /category/movies/ 已作为「老片」入口
+    }
+    seen.add(path);
+    const name = clean(entry && entry.name) || path;
+    const parent = byId[String(entry && entry.parent)];
+    const parentName = parent ? clean(parent.name) : "";
+    const label = parentName !== "" ? parentName + " · " + name : name;
+    items.push({ id: path.replace(/\//g, "~"), name: truncate(label, 40), count });
+  }
+  return sortedTaxonomyItems(items);
+}
+
+function studioTaxonomyItems(raw) {
+  const items = [];
+  const seen = new Set();
+  for (const entry of raw) {
+    const count = parseInt(String(entry && entry.count), 10) || 0;
+    const slug = clean(entry && entry.slug);
+    if (count <= 0 || slug === "" || !slugPattern.test(slug) || seen.has(slug)) {
+      continue;
+    }
+    seen.add(slug);
+    const name = clean(entry && entry.name) || slug;
+    items.push({ id: studioPrefix + slug, name: truncate("厂牌 · " + name, 40), count });
+  }
+  return sortedTaxonomyItems(items);
+}
+
+function remoteCategories() {
+  const items = [];
+  try {
+    for (const entry of categoryTaxonomyItems(fetchTaxonomy(categoriesEndpoint))) {
+      items.push(entry);
+    }
+  } catch (error) {
+    host.log(siteName + " 分类列表取失败：" + errorText(error));
+  }
+  try {
+    for (const entry of studioTaxonomyItems(fetchTaxonomy(studiosEndpoint))) {
+      items.push(entry);
+    }
+  } catch (error) {
+    host.log(siteName + " 厂牌列表取失败：" + errorText(error));
+  }
+  return items;
+}
+
 function dramaSourceId(task) {
   const prefix = host.source + ":";
   const value = task && typeof task.dramaId === "string" ? task.dramaId : "";
@@ -1310,7 +1557,7 @@ function dramaSourceId(task) {
     return "";
   }
   const slug = value.slice(prefix.length).trim();
-  return slugPattern.test(slug) ? slug : "";
+  return sourceIdPattern.test(slug) ? slug : "";
 }
 
 function playerAddressOf(chapter) {
@@ -1331,11 +1578,37 @@ function playerAddressOf(chapter) {
 
 module.exports = {
   validCategory(category) {
-    return category === "" || categoryPath(category) !== "";
+    if (typeof category !== "string") {
+      return false;
+    }
+    const value = category.trim();
+    if (value === "" || value === "new-movies" || value === "old-movies" || isRankingCategory(value)) {
+      return true;
+    }
+    if (value.indexOf(studioPrefix) === 0) {
+      return slugPattern.test(value.slice(studioPrefix.length));
+    }
+    return categoryPathSlug(value) !== "";
   },
 
   categories() {
-    return categoriesList.slice();
+    const cached = readCachedCategories();
+    if (cached !== null) {
+      return cached;
+    }
+    const items = specialCategories.slice();
+    const extra = remoteCategories();
+    for (const entry of extra) {
+      items.push({ id: entry.id, name: entry.name });
+    }
+    if (extra.length > 0) {
+      try {
+        host.cacheSet(categoriesCacheKey, JSON.stringify(items), categoriesCacheTTL);
+      } catch (error) {
+        host.log(siteName + " 分类缓存写入失败：" + errorText(error));
+      }
+    }
+    return items;
   },
 
   catalogPage(page, category) {
@@ -1348,14 +1621,14 @@ module.exports = {
     }
     const previous = readPageSignature(category);
     let response = fetchPage(pagePath(path, page));
-    let items = parseCards(response.body);
+    let items = parseListing(response.body);
     if (page > 1) {
       const current = pageSignature(items);
       const stale =
         items.length === 0 || (previous !== null && previous.page === page - 1 && previous.signature === current);
       if (stale) {
         const fallback = fetchPage(alternatePagePath(path, page));
-        const other = parseCards(fallback.body);
+        const other = parseListing(fallback.body);
         if (other.length > 0 && pageSignature(other) !== current) {
           response = fallback;
           items = other;
@@ -1386,7 +1659,7 @@ module.exports = {
 
   detail(sourceId) {
     const slug = String(sourceId || "").trim();
-    if (!slugPattern.test(slug)) {
+    if (!sourceIdPattern.test(slug)) {
       throw new Error(siteName + "影片地址无效");
     }
     const page = detailPage(slug);
