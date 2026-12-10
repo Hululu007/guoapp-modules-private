@@ -1,7 +1,7 @@
 {
   "id": "javboys",
   "name": "JavBoys",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "日本 · 韩国 · 欧美男同影片，按分类浏览与搜索",
   "runtime": "js",
   "api": 1,

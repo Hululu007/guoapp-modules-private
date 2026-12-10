@@ -1,0 +1,10 @@
+{
+  "name": "guoapp-modules-detail-tests",
+  "private": true,
+  "scripts": {
+    "test": "node run-tests.js"
+  },
+  "dependencies": {
+    "jsdom": "^31.0.1"
+  }
+}

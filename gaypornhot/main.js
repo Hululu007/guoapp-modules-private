@@ -1172,13 +1172,118 @@ function metaContent(body, property) {
   return other ? clean(other[1]) : "";
 }
 
+// 详情页字段（演员 / 片商 / 简介 / 时长）：javboys、gaypornhot、netfuck 共用同一套 WordPress 主题，
+// 下面 mainDetailNode / detailMetaEntries / detailDescription / detailDuration / detailPage 在三个模块里必须逐字一致，
+// 改一处就三处同步；站点 DOM 对照和变更步骤见仓库 docs/detail-fields.md。
+// 正文区：javboys 是 .single-detail（演员/片商在 .post-info 的 span.meta，简介在 .description-content，没有时长）；
+// gaypornhot/netfuck 是 aside.video-info-box（演员/片商在 .video-info-taxonomy 的 p 行，简介在 .video-info-description，
+// 时长在 .video-info-meta）。演员链接是 /tag/（或 /model/），片商链接是 /category/（或 /studio/、/series/）。
+// 页面下方"相关影片"的卡片也带 .video-categories/.video-tags/.time-desc，从全页取会把第一部相关影片的
+// 片商/演员/时长当成当前影片的（gaypornhot 0.1.6 与 netfuck 0.1.5 就是这么错的），所以字段一律限定在正文区里取。
+function mainDetailNode(doc) {
+  return first(doc, (node) => hasClass(node, "single-detail")) || first(doc, (node) => hasClass(node, "video-info-box"));
+}
+
+function detailMetaEntries(node) {
+  // javboys：.post-info 下每个 span.meta 是一行 "포르노 스타 ： <a>演员</a>" / "크리에이터 ： <a>片商</a>"。
+  // gaypornhot/netfuck：.video-info-taxonomy 下每个 p 是一行 "Stars:" / "Pornstars:" / "Studio:" / "Category:"。
+  const actors = [];
+  const makers = [];
+  if (!node) {
+    return { actors, makers };
+  }
+  const postInfo = first(node, (child) => hasClass(child, "post-info"));
+  const taxonomy = postInfo ? null : first(node, (child) => hasClass(child, "video-info-taxonomy"));
+  let rows = [];
+  if (postInfo) {
+    rows = collect(postInfo, (child) => hasClass(child, "meta") && !hasClass(child, "meta-info"), 8);
+  } else if (taxonomy) {
+    rows = collect(taxonomy, (child) => child.tag === "p", 8);
+  }
+  for (const row of rows) {
+    const labelNode = first(row, (child) => hasClass(child, "meta-info") || child.tag === "strong");
+    const label = labelNode ? clean(nodeText(labelNode)) : "";
+    const anchorTarget = /star|actor|model|演员|포르노/i.test(label) ? actors : makers;
+    for (const anchor of collect(row, (child) => child.tag === "a", 12)) {
+      const name = clean(nodeText(anchor));
+      if (name === "" || Array.from(name).length > 40) {
+        continue;
+      }
+      // 链接路径优先：/tag/、/model/ 是演员；/category/、/studio/、/series/ 是片商。
+      // 链接看不出来时按标签文字兜底，站点换语言只影响标签，不影响链接。
+      const href = attribute(anchor, "href");
+      let target;
+      if (/\/(tag|model)\//i.test(href)) {
+        target = actors;
+      } else if (/\/(category|studio|series)\//i.test(href)) {
+        target = makers;
+      } else {
+        target = anchorTarget;
+      }
+      if (target.indexOf(name) < 0) {
+        target.push(name);
+      }
+    }
+  }
+  // 兜底：正文区没有可识别的行时按链接路径区分。
+  if (actors.length === 0 && makers.length === 0) {
+    for (const anchor of collect(node, (child) => child.tag === "a" && /\/(tag|category|studio|series|model)\//i.test(attribute(child, "href")), 24)) {
+      const name = clean(nodeText(anchor));
+      if (name === "" || Array.from(name).length > 40) {
+        continue;
+      }
+      const target = /\/(tag|model)\//i.test(attribute(anchor, "href")) ? actors : makers;
+      if (target.indexOf(name) < 0) {
+        target.push(name);
+      }
+    }
+  }
+  return { actors, makers };
+}
+
+function detailDescription(node) {
+  if (!node) {
+    return "";
+  }
+  const content = first(node, (child) => hasClass(child, "description-content") || hasClass(child, "video-info-description"));
+  const paragraphs = [];
+  if (content) {
+    for (const paragraph of collect(content, (child) => child.tag === "p" || child.tag === "li", 40)) {
+      const text = clean(nodeText(paragraph));
+      if (text !== "" && !/^(show\s*more|더보기)\s*[:：]?$/i.test(text) && paragraphs.indexOf(text) < 0) {
+        paragraphs.push(text);
+      }
+    }
+  }
+  if (paragraphs.length === 0 && content) {
+    // 简介没有分段（或站点用 <br> 分行）时退回整块文本，去掉 "Show more" / "더보기 ：" 前缀。
+    const text = clean(nodeText(content)).replace(/^(show\s*more|더보기)\s*[:：]\s*/i, "");
+    if (text !== "") {
+      paragraphs.push(text);
+    }
+  }
+  return truncate(paragraphs.join("\n"), 1500);
+}
+
+function detailDuration(node) {
+  // gaypornhot/netfuck 的正文区里 .video-info-meta 是 "Duration: HD 32:18"；javboys 没有这一块，返回空，保留列表页时长。
+  const meta = node ? first(node, (child) => hasClass(child, "video-info-meta")) : null;
+  return meta ? durationText(clean(nodeText(meta))) : "";
+}
+
 function detailPage(slug) {
   const address = site + "/" + slug + "/";
   const response = host.fetchText({ url: address, referer: site + "/" });
   const body = response.body;
   const doc = documentOf(body);
-  const headings = collect(doc, (node) => node.tag === "h1", 2);
-  let title = headings.length > 0 ? clean(nodeText(headings[0])) : "";
+  const main = mainDetailNode(doc);
+  const scope = main || doc;
+  const mainTitle = first(scope, (node) => node.tag === "h1");
+  let title = mainTitle ? clean(nodeText(mainTitle)) : "";
+  if (title === "") {
+    const headings = collect(doc, (node) => node.tag === "h1", 2);
+    title = headings.length > 0 ? clean(nodeText(headings[0])) : "";
+  }
   if (title === "") {
     title = metaContent(body, "og:title").replace(/\s*[|｜]\s*[^|｜]*$/, "").trim();
   }
@@ -1193,38 +1298,26 @@ function detailPage(slug) {
       cover = "";
     }
   }
-  const categories = [];
-  const categoryBlock = first(doc, (node) => hasClass(node, "video-categories"));
-  if (categoryBlock) {
-    for (const anchor of collect(categoryBlock, (node) => node.tag === "a", 10)) {
-      const name = clean(nodeText(anchor));
-      if (name !== "" && categories.indexOf(name) < 0) {
-        categories.push(name);
-      }
-    }
+  if (cover === "" && main) {
+    cover = cardCover(main);
   }
-  const tags = [];
-  const tagBlock = first(doc, (node) => hasClass(node, "video-tags"));
-  if (tagBlock) {
-    for (const anchor of collect(tagBlock, (node) => node.tag === "a", 16)) {
-      const name = clean(nodeText(anchor));
-      if (name !== "" && tags.indexOf(name) < 0) {
-        tags.push(name);
-      }
-    }
-  }
-  let duration = "";
-  const durationNodes = collect(doc, (node) => hasAnyClass(node, ["time-desc", "video-info-meta", "info-meta", "duration"]), 8);
-  for (const node of durationNodes) {
-    const text = durationText(clean(nodeText(node)));
-    if (text !== "") {
-      duration = text;
-      break;
-    }
-  }
-  const intro = categories.length > 0 || tags.length > 0
-    ? "分类：" + categories.join(" / ") + (tags.length > 0 ? "。演员：" + tags.join("、") : "")
+  const meta = detailMetaEntries(main);
+  const actors = meta.actors.slice(0, 12);
+  const categories = meta.makers.slice(0, 6);
+  const duration = detailDuration(main);
+  const description = detailDescription(main);
+  const intro = categories.length > 0 || actors.length > 0
+    ? "片商：" + categories.join(" / ") + (actors.length > 0 ? "。演员：" + actors.join("、") : "")
     : "";
+  const tags = categories.concat(actors).filter((entry, index, all) => all.indexOf(entry) === index).slice(0, 12);
+  const descParts = [];
+  if (intro !== "") {
+    descParts.push(intro);
+  }
+  if (description !== "") {
+    descParts.push(description);
+  }
+  const desc = descParts.join("\n");
   return {
     body,
     drama: {
@@ -1233,13 +1326,13 @@ function detailPage(slug) {
       sourceId: slug,
       title: truncate(title, 512),
       name: truncate(title, 512),
-      desc: intro,
+      desc: truncate(desc, 1600),
       intro,
       cover,
       coverUrl: cover,
       channelName: siteName,
       categoryName: categories.length > 0 ? categories[0] : "",
-      tags: categories.concat(tags).filter((entry, index, all) => all.indexOf(entry) === index).slice(0, 12),
+      tags,
       remark: duration,
       duration,
       sourceUrl: address,
