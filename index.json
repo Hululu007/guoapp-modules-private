@@ -139,16 +139,16 @@
     {
       "id": "netfuck",
       "name": "Netfuck",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "description": "日本 JAV 男同影片：按首页栏目组织最新视频、新片、老片、TOP20 排行与厂牌，支持搜索",
       "api": 1,
       "adult": true,
       "repo": "jqk4388/guoapp-modules-private",
-      "tag": "netfuck-v0.1.8",
+      "tag": "netfuck-v0.1.9",
       "path": "netfuck",
       "sha256": {
-        "manifest.json": "b85e708c28f6b2367643682470999a370ad7426653a6716359fed2952e680c04",
-        "main.js": "0ea32aa5a92a59ddb251ae3a097ac310a5bc35dcb87abd913c7ff59b1596a7c2"
+        "manifest.json": "8f376972897c324a27eca108c0c0cd406b46fc60124fbada9fac345ecfdd0807",
+        "main.js": "60c3824954f1c548a4d6837a929253d4bba5f18f02f0874d989cbe4caea9e2c4"
       }
     },
     {
