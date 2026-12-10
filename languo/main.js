@@ -1,10 +1,24 @@
-const seedBases = ["https://languo.ai", "https://www.languo.ai", "https://languo.me", "https://www.languo.me"];
+const seedBases = ["https://languodrama.com", "https://languo.ai", "https://www.languo.ai", "https://languo.me", "https://www.languo.me"];
 const publishPages = [
   "https://languoai.pages.dev/",
   "https://languotv.com/",
   "https://languo5.com/",
   "https://languo.ai/go-home/",
   "https://www.languo.ai/go-home/",
+];
+const declaredHostSuffixes = [
+  "languo.ai",
+  "languo.me",
+  "languotv.com",
+  "languo5.com",
+  "languo15.com",
+  "languodrama.com",
+  "vnfhqpuyx.cc",
+  "xrcrryxti.cc",
+  "dckncbcb.cc",
+  "y0bsjd8v.cc",
+  "4dy3t-t1t1.icu",
+  "languoai.pages.dev",
 ];
 const baseCacheAge = 6 * 3600 * 1000;
 const ignoredHostPattern = /(google|gstatic|cloudflare|schema\.org|x\.com|twitter|facebook|telegram|^t\.me$|qq\.com|baidu|doubleclick|sentry|github|jsdelivr|youtube|instagram|tiktok|pages\.dev$|languotv\.com$|languo5\.com$|api1\.)/i;
@@ -102,14 +116,82 @@ function probeBase(base) {
   } catch (error) {
     return "";
   }
-  return typeof body === "string" && body.indexOf("ll-card") >= 0 ? base : "";
+  return typeof body === "string" && body.indexOf("ll-card") >= 0 && /<article\b[^>]*\bdata-track-id=["'][0-9]{1,18}["']/i.test(body) ? base : "";
+}
+
+function scriptArray(text, name) {
+  const match = new RegExp("(?:var|let|const)\\s+" + name + "\\s*=\\s*\\[([\\s\\S]*?)\\]", "i").exec(text);
+  if (!match) {
+    return [];
+  }
+  const values = [];
+  const literal = /["']([^"']*)["']/g;
+  let found;
+  while ((found = literal.exec(match[1])) !== null) {
+    values.push(found[1]);
+  }
+  return values;
+}
+
+function publishScriptBases(page, body) {
+  const bases = [];
+  const scriptMatch = /<script[^>]*\bsrc=["']([^"']*publish\.js[^"']*)["']/i.exec(body);
+  if (!scriptMatch) {
+    return bases;
+  }
+  let script = "";
+  try {
+    script = host.fetchText({ url: host.resolveUrl(page, scriptMatch[1]), referer: page, userAgent }).body;
+  } catch (error) {
+    return bases;
+  }
+  if (typeof script !== "string" || script === "") {
+    return bases;
+  }
+  const add = (raw) => {
+    const address = String(raw || "").trim();
+    if (!/^https?:\/\//i.test(address)) {
+      return;
+    }
+    const name = address.replace(/^https?:\/\//i, "").replace(/[\/:?#].*$/, "");
+    addHost(bases, name);
+  };
+  for (const entry of scriptArray(script, "newestUrls")) {
+    add(entry);
+  }
+  const roots = scriptArray(script, "urls");
+  const subdomains = scriptArray(script, "subdomains");
+  for (const root of roots) {
+    for (const sub of subdomains.slice(0, 8)) {
+      addHost(bases, sub + "." + root);
+    }
+    addHost(bases, root);
+  }
+  for (const entry of scriptArray(script, "foreverUrls")) {
+    add(entry);
+  }
+  return bases;
+}
+
+function deadPage(body) {
+  return typeof body === "string" && (body.indexOf("页面不存在") >= 0 || /<title>[^<]*404[^<]*<\/title>/i.test(body));
 }
 
 const tldPattern = /^(?:cc|com|me|icu|ai|tv|net|dev|top|xyz|site|online|vip|club|app|co|io|info|pro|link|fun|live|shop|store|ren|wang|cn|hk|tw|us|uk|de|jp|ru|sbs|cyou|buzz|life|world|space|website|press|today|media)$/;
 
+function declaredHost(name) {
+  const lowered = String(name || "").toLowerCase();
+  for (const suffix of declaredHostSuffixes) {
+    if (lowered === suffix || lowered.slice(-(suffix.length + 1)) === "." + suffix) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function addHost(bases, name) {
   const host = String(name || "").toLowerCase();
-  if (host === "" || host.length > 80 || ignoredHostPattern.test(host)) {
+  if (host === "" || host.length > 80 || ignoredHostPattern.test(host) || !declaredHost(host)) {
     return;
   }
   const labels = host.split(".");
@@ -138,6 +220,11 @@ function publishedBases() {
     }
     if (typeof body !== "string" || body === "") {
       continue;
+    }
+    for (const base of publishScriptBases(page, body)) {
+      if (bases.indexOf(base) < 0 && bases.length < 24) {
+        bases.push(base);
+      }
     }
     let match;
     const absolute = /https?:\/\/([a-z0-9][a-z0-9.-]*\.[a-z]{2,12})(?=[\/"'\s:?#<),]|$)/gi;
@@ -201,6 +288,9 @@ function fetchPage(path) {
   let base = currentBase(false);
   try {
     const response = host.fetchText({ url: base + path, referer: base + "/", userAgent });
+    if (deadPage(response.body)) {
+      throw new Error("线路返回了错误页");
+    }
     return { body: response.body, pageUrl: response.url || base + path };
   } catch (error) {
     host.log("蓝果短剧请求失败，重新查找可用线路：" + error.message);

@@ -12,10 +12,12 @@
 
 ## 线路
 
-- 进入站源时先读地址发布页（`languoai.pages.dev`、`languotv.com`、`languo5.com`、`languo.ai/go-home/`），把上面的当前备用地址逐个探测，第一个能返回剧目列表的作为线路。
+- 进入站源时先读地址发布页（`languoai.pages.dev`、`languotv.com`、`languo5.com`、`languo.ai/go-home/`），并解析发布页引用的 `publish.js` 里的 `urls` / `subdomains` / `foreverUrls`，把列出的当前备用地址逐个探测，第一个能返回剧目列表的作为线路。
+- 只接受 `main.js` 里 `declaredHostSuffixes` 声明过的域名族，避免把广告、统计等无关域名当成线路。
+- 目前声明的域名族：`languodrama.com`、`languo15.com`、`vnfhqpuyx.cc`（含 `thu`/`pku` 等子域）、`languo.ai`、`languo.me`、`languotv.com`、`languo5.com`、`languoai.pages.dev` 以及旧的 `xrcrryxti.cc`、`dckncbcb.cc`、`y0bsjd8v.cc`、`4dy3t-t1t1.icu`。
 - 选中的线路连同探测时间写进模块状态；6 小时内直接复用，不重复探测。
-- 任何一次请求失败都会立刻丢弃当前线路，重读发布页再探测一次，然后继续原来的请求。
-- 发布页上出现清单没声明的新域名族时，需要在 `manifest.json` 的 `hosts` 里补一项；否则模块只能退回发布页里的中文永久入口。
+- 任何一次请求失败（含返回「页面不存在」错误页）都会立刻丢弃当前线路，重读发布页再探测一次，然后继续原来的请求。
+- 发布页上出现清单没声明的新域名族时，需要在 `main.js` 的 `declaredHostSuffixes` 和 `manifest.json` 的 `hosts` / `aliases` / `hostSuffixes` 里各补一项；否则模块会跳过它，只能退回已声明的永久入口。
 
 ## 说明
 
