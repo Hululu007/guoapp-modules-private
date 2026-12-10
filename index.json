@@ -124,16 +124,16 @@
     {
       "id": "languo",
       "name": "蓝果短剧",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "description": "男同短剧 · AI 剧 · 男同 GV · 自动找最新域名",
       "api": 1,
       "adult": true,
       "repo": "jqk4388/guoapp-modules-private",
-      "tag": "languo-v1.2.0",
+      "tag": "languo-v1.2.1",
       "path": "languo",
       "sha256": {
-        "manifest.json": "7eec7a4a83a526a396c93683f6971ff097c66a9a0de4cc0d107c94ad0392ed1b",
-        "main.js": "0dbe4c7a94eda8db043516d6dc469caef13ef0d3baf62032214259876771a09c"
+        "manifest.json": "2598bd09aaa02f54dbf2937a96ff90f735adb96b23b8e31ab07c15f1e6c62d34",
+        "main.js": "91d3db7b62980801a310dbbac9aeab5977c468ef93b5e97113e485741ca28397"
       }
     },
     {
