@@ -3,7 +3,13 @@ const siteName = "JavBoys";
 const embedReferer = "https://www.gayporntube.net/";
 const embedPagePrefix = "https://www.gayporntube.net/embed/";
 const embedScheme = "javboys-embed://";
-const slugPattern = /^[A-Za-z0-9._~%-]{1,300}$/;
+// slug 允许百分号编码，也允许原始 Unicode——host.parseUrl 可能把假名/汉字解码回原样，
+// 只认 ASCII 会把这类视频整条过滤掉。
+const slugPattern = /^(?:[A-Za-z0-9._~%-]|[\u00a0-\uffff]){1,300}$/;
+// 拼 URL 前把 slug 统一回百分号编码：已是编码形式（含 %xx）的原样保留，原始假名/汉字重新编码。
+function encodeSlugSegment(value) {
+  return /%[0-9a-fA-F]{2}/.test(value) ? value : encodeURIComponent(value);
+}
 const declaredHosts = [
   "my3cloud.com",
   "www.my3cloud.com",
@@ -166,7 +172,7 @@ function categoryPath(category) {
   if (!slugPattern.test(category)) {
     return "";
   }
-  return "/category/" + category + "/";
+  return "/category/" + encodeSlugSegment(category) + "/";
 }
 
 function pagePath(path, page) {
@@ -286,7 +292,7 @@ function postAddress(node) {
   if (/\/(category|tag|page)\//.test(path) || path === "/") {
     return null;
   }
-  const slug = path.replace(/^\/+/, "").replace(/\/+$/, "");
+  const slug = encodeSlugSegment(path.replace(/^\/+/, "").replace(/\/+$/, ""));
   if (!slugPattern.test(slug)) {
     return null;
   }
@@ -1212,7 +1218,7 @@ function detailDuration(node) {
 }
 
 function detailPage(slug) {
-  const address = site + "/" + slug + "/";
+  const address = site + "/" + encodeSlugSegment(slug) + "/";
   const response = host.fetchText({ url: address, referer: site + "/" });
   const body = response.body;
   const doc = documentOf(body);
@@ -1375,7 +1381,7 @@ module.exports = {
         source: host.source,
         title: "线路 " + (chapters.length + 1) + " · " + playerLabel(address),
         currentEpisode: chapters.length + 1,
-        pageUrl: site + "/" + slug + "/",
+        pageUrl: site + "/" + encodeSlugSegment(slug) + "/",
         referer: site + "/",
         videoUrl: embedScheme + address,
       });
@@ -1386,7 +1392,7 @@ module.exports = {
         source: host.source,
         title: truncate(page.drama.title, 128),
         currentEpisode: 1,
-        pageUrl: site + "/" + slug + "/",
+        pageUrl: site + "/" + encodeSlugSegment(slug) + "/",
         referer: site + "/",
         videoUrl: "",
       });
