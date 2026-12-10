@@ -73,18 +73,19 @@ const declaredHosts = [
 const listingPath = "/videos/";
 const moviesPath = "/movies/";
 const oldMoviesPath = "/category/movies/";
-// 首页 TOP 20 Rankings 的三个周期，对应视频站的今日 / 7 天 / 本月排行页。
-const rankingPeriods = {
-  "rank-today": "today",
-  "rank-week": "this-week",
-  "rank-month": "this-month",
+const latestCategoryId = "videos";
+// 首页 TOP 20 Rankings 的三个周期面板（data-jhvr-panel），排行数字也直接从首页取。
+const topRankingPeriods = {
+  "rank-today": "day",
+  "rank-week": "week",
+  "rank-month": "month",
 };
 const countryPaths = {
   "movies-jp": "/movies/country/japan/",
   "movies-us": "/movies/country/usa/",
 };
 const specialCategories = [
-  { id: "", name: "最新视频" },
+  { id: latestCategoryId, name: "最新视频" },
   { id: "rank-today", name: "TOP20 · 今日" },
   { id: "rank-week", name: "TOP20 · 7天" },
   { id: "rank-month", name: "TOP20 · 本月" },
@@ -94,8 +95,10 @@ const specialCategories = [
   { id: "old-movies", name: "老片" },
 ];
 const studioPrefix = "movies~studio~";
-const categoriesCacheKey = "categories-v2";
+const categoriesCacheKey = "categories-v3";
 const categoriesCacheTTL = 12 * 60 * 60 * 1000;
+const topRankingCachePrefix = "top20:";
+const topRankingCacheTTL = 10 * 60 * 1000;
 const studiosEndpoint = site + "/wp-json/wp/v2/jh_movie_studio?per_page=100";
 const taxonomyFields = "&_fields=id,slug,name,parent,count";
 const movieListingNames = ["", "page", "feed", "today", "this-week", "this-month", "last-month", "top-100", "studio", "country"];
@@ -199,7 +202,7 @@ function documentOf(body) {
 }
 
 function isRankingCategory(category) {
-  return typeof category === "string" && rankingPeriods[category] !== undefined;
+  return typeof category === "string" && topRankingPeriods[category] !== undefined;
 }
 
 function categoryPathSlug(category) {
@@ -211,7 +214,7 @@ function categoryPathSlug(category) {
 }
 
 function categoryPath(category) {
-  if (category === "") {
+  if (category === "" || category === latestCategoryId) {
     return listingPath;
   }
   if (category === "new-movies") {
@@ -224,7 +227,8 @@ function categoryPath(category) {
     return countryPaths[category];
   }
   if (isRankingCategory(category)) {
-    return listingPath + rankingPeriods[category] + "/";
+    // TOP20 排行直接读首页面板，不走列表页。
+    return listingPath;
   }
   if (category.indexOf(studioPrefix) === 0) {
     const slug = category.slice(studioPrefix.length);
@@ -1521,7 +1525,7 @@ function homeCategoryItems(body) {
     seen.add(id);
     const titleNode = first(section, (node) => node.tag === "h2" && hasClass(node, "jhvr-title"));
     const name = titleNode ? clean(nodeText(titleNode)) : category;
-    items.push({ id, name: truncate(name || category, 40) });
+    items.push({ id, name: truncate("分类 · " + (name || category), 40) });
   }
   return items;
 }
@@ -1540,6 +1544,97 @@ function studioTaxonomyItems(raw) {
     items.push({ id: studioPrefix + slug, name: truncate("厂牌 · " + name, 40), count });
   }
   return sortedTaxonomyItems(items);
+}
+
+// TOP 20 Rankings 直接用首页面板：面板里的名次是站点点名的，保证第 1 名也在列表里。
+function parseTopRankingList(body, period) {
+  const document = documentOf(body);
+  let section = null;
+  for (const candidate of collect(document, (node) => node.tag === "section" && hasClass(node, "jhvr-ranking"))) {
+    if (clean(nodeText(candidate)).indexOf("TOP 20") >= 0) {
+      section = candidate;
+      break;
+    }
+  }
+  if (!section) {
+    return [];
+  }
+  const panel = first(section, (node) => node.tag === "div" && attribute(node, "data-jhvr-panel") === period);
+  if (!panel) {
+    return [];
+  }
+  const items = [];
+  const seen = new Set();
+  for (const card of collect(panel, (node) => node.tag === "article" && hasClass(node, "jhvr-card"))) {
+    const anchor = first(card, (node) => node.tag === "a" && hasClass(node, "jhvr-thumb-link"));
+    if (!anchor) {
+      continue;
+    }
+    const post = postFromHref(attribute(anchor, "href"));
+    if (!post || seen.has(post.slug)) {
+      continue;
+    }
+    seen.add(post.slug);
+    const image = first(card, (node) => node.tag === "img");
+    const cover = image ? absoluteUrl(attribute(image, "src") || attribute(image, "data-src"), site + "/") : "";
+    const titleNode = first(card, (node) => node.tag === "h3" && hasClass(node, "jhvr-card-title"));
+    let title = clean(attribute(anchor, "title"));
+    if (title === "" && titleNode) {
+      title = clean(nodeText(titleNode));
+    }
+    if (title === "") {
+      title = post.slug;
+    }
+    const rankNode = first(card, (node) => hasClass(node, "jhvr-rank-number"));
+    const rank = rankNode ? clean(nodeText(rankNode)) : "";
+    const durationNode = first(card, (node) => hasClass(node, "jhvr-duration"));
+    const duration = durationNode ? durationText(clean(nodeText(durationNode))) : "";
+    const drama = {
+      id: host.dramaId(post.slug),
+      source: host.source,
+      sourceId: post.slug,
+      title: truncate(title, 512),
+      name: truncate(title, 512),
+      cover,
+      coverUrl: cover,
+      channelName: siteName,
+      categoryName: "",
+      sourceUrl: post.url,
+      remark: duration,
+    };
+    if (/^[0-9]{1,3}$/.test(rank)) {
+      drama.badge = "第 " + rank + " 名";
+    }
+    items.push(drama);
+  }
+  return items;
+}
+
+function topRankingPage(category) {
+  const period = topRankingPeriods[category];
+  const key = topRankingCachePrefix + period;
+  const cached = host.cacheGet(key);
+  if (typeof cached === "string" && cached !== "") {
+    try {
+      const items = JSON.parse(cached);
+      if (Array.isArray(items) && items.length > 0) {
+        return { items, hasMore: false };
+      }
+    } catch (error) {
+      // 缓存坏了就重新取
+    }
+  }
+  let items = [];
+  try {
+    const response = host.fetchText({ url: site + "/", referer: site + "/" });
+    items = parseTopRankingList(response.body, period);
+    if (items.length > 0) {
+      host.cacheSet(key, JSON.stringify(items), topRankingCacheTTL);
+    }
+  } catch (error) {
+    host.log(siteName + " TOP20 排行取失败：" + errorText(error));
+  }
+  return { items, hasMore: false };
 }
 
 function remoteCategories() {
@@ -1596,6 +1691,7 @@ module.exports = {
     const value = category.trim();
     if (
       value === "" ||
+      value === latestCategoryId ||
       value === "new-movies" ||
       value === "old-movies" ||
       isRankingCategory(value) ||
@@ -1630,6 +1726,9 @@ module.exports = {
   },
 
   catalogPage(page, category) {
+    if (isRankingCategory(category)) {
+      return page >= 1 ? topRankingPage(category) : { items: [], hasMore: false };
+    }
     const path = categoryPath(category);
     if (path === "") {
       throw new Error(siteName + "没有分类 " + category);
