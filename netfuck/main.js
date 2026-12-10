@@ -73,30 +73,32 @@ const declaredHosts = [
 const listingPath = "/videos/";
 const moviesPath = "/movies/";
 const oldMoviesPath = "/category/movies/";
+// 首页 TOP 20 Rankings 的三个周期，对应视频站的今日 / 7 天 / 本月排行页。
 const rankingPeriods = {
   "rank-today": "today",
   "rank-week": "this-week",
   "rank-month": "this-month",
-  "rank-last-month": "last-month",
-  "rank-top-100": "top-100",
+};
+const countryPaths = {
+  "movies-jp": "/movies/country/japan/",
+  "movies-us": "/movies/country/usa/",
 };
 const specialCategories = [
   { id: "", name: "最新视频" },
+  { id: "rank-today", name: "TOP20 · 今日" },
+  { id: "rank-week", name: "TOP20 · 7天" },
+  { id: "rank-month", name: "TOP20 · 本月" },
+  { id: "movies-jp", name: "新片 · 日本" },
+  { id: "movies-us", name: "新片 · 欧美" },
   { id: "new-movies", name: "新片" },
   { id: "old-movies", name: "老片" },
-  { id: "rank-today", name: "排行 · 今日" },
-  { id: "rank-week", name: "排行 · 本周" },
-  { id: "rank-month", name: "排行 · 本月" },
-  { id: "rank-last-month", name: "排行 · 上月" },
-  { id: "rank-top-100", name: "排行 · Top 100" },
 ];
 const studioPrefix = "movies~studio~";
-const categoriesCacheKey = "categories";
+const categoriesCacheKey = "categories-v2";
 const categoriesCacheTTL = 12 * 60 * 60 * 1000;
-const categoriesEndpoint = site + "/wp-json/wp/v2/categories?per_page=100";
 const studiosEndpoint = site + "/wp-json/wp/v2/jh_movie_studio?per_page=100";
 const taxonomyFields = "&_fields=id,slug,name,parent,count";
-const movieListingNames = ["", "page", "feed", "today", "this-week", "this-month", "last-month", "top-100", "studio"];
+const movieListingNames = ["", "page", "feed", "today", "this-week", "this-month", "last-month", "top-100", "studio", "country"];
 const ignoredCardClasses = ["video-categories", "video-tags", "videopost-inner"];
 const signaturePrefix = "page-signature:";
 const gridPageSize = 6;
@@ -218,15 +220,19 @@ function categoryPath(category) {
   if (category === "old-movies") {
     return oldMoviesPath;
   }
+  if (countryPaths[category] !== undefined) {
+    return countryPaths[category];
+  }
   if (isRankingCategory(category)) {
-    return moviesPath + rankingPeriods[category] + "/";
+    return listingPath + rankingPeriods[category] + "/";
   }
   if (category.indexOf(studioPrefix) === 0) {
     const slug = category.slice(studioPrefix.length);
     if (!slugPattern.test(slug)) {
       return "";
     }
-    return moviesPath + "studio/" + slug + "/";
+    // 默认厂牌页只带精选视频，必须显式切到 videos 视图才有完整列表和分页。
+    return moviesPath + "studio/" + slug + "/?jh_studio_view=videos";
   }
   const slug = categoryPathSlug(category);
   if (slug === "") {
@@ -238,6 +244,11 @@ function categoryPath(category) {
 function pagePath(path, page) {
   if (page <= 1) {
     return path;
+  }
+  // 厂牌页带查询串（?jh_studio_view=videos），分页要插在查询串之前。
+  const query = path.indexOf("?");
+  if (query >= 0) {
+    return path.slice(0, query) + "page/" + page + "/" + path.slice(query);
   }
   return path + "page/" + page + "/";
 }
@@ -307,7 +318,8 @@ function siteHost() {
 }
 
 function cardNode(node) {
-  if (node.tag !== "div") {
+  // 列表卡片有 div.videopost 和 article.videopost 两种（/videos/today/ 等排行页用 article）。
+  if (node.tag !== "div" && node.tag !== "article") {
     return false;
   }
   if (ignoredCardClasses.some((name) => hasClass(node, name))) {
@@ -1443,7 +1455,7 @@ function readCachedCategories() {
   }
 }
 
-// 分类和厂牌都用站点的 WordPress REST 接口现取，不在模块里写死具体标签。
+// 厂牌从站点的 WordPress REST 接口现取，分类走首页栏目。
 function fetchTaxonomy(endpoint) {
   const raw = [];
   for (let step = 1; step <= 5; step++) {
@@ -1477,42 +1489,41 @@ function sortedTaxonomyItems(items) {
   return items.map((item) => ({ id: item.id, name: item.name }));
 }
 
-function categoryTaxonomyItems(raw) {
-  const byId = {};
-  for (const entry of raw) {
-    const id = String(entry && entry.id);
-    if (id !== "" && id !== "undefined") {
-      byId[id] = entry;
-    }
-  }
-  const pathOf = (entry) => {
-    const slug = clean(entry && entry.slug);
-    if (slug === "") {
-      return "";
-    }
-    const parent = byId[String(entry && entry.parent)];
-    const parentPath = parent ? pathOf(parent) : "";
-    return parentPath === "" ? slug : parentPath + "/" + slug;
-  };
+// 分类标签按首页的栏目来：首页每个 jhlp-ranking 区块都有标题和「View All」分类链接，
+// 直接按这些区块生成，不再拉 WordPress 的全量分类（129 个太多）。
+function homeCategoryItems(body) {
   const items = [];
   const seen = new Set();
-  for (const entry of raw) {
-    const count = parseInt(String(entry && entry.count), 10) || 0;
-    if (count <= 0) {
+  const sections = collect(documentOf(body), (node) => node.tag === "section" && hasClass(node, "jhlp-ranking"));
+  for (const section of sections) {
+    const link = first(section, (node) => node.tag === "a" && hasClass(node, "jhlp-view-all"));
+    if (!link) {
       continue;
     }
-    const path = pathOf(entry);
-    if (path === "" || path === "movies" || seen.has(path)) {
-      continue; // /category/movies/ 已作为「老片」入口
+    let parsed;
+    try {
+      parsed = host.parseUrl(host.resolveUrl(site + "/", attribute(link, "href")));
+    } catch (error) {
+      continue;
     }
-    seen.add(path);
-    const name = clean(entry && entry.name) || path;
-    const parent = byId[String(entry && entry.parent)];
-    const parentName = parent ? clean(parent.name) : "";
-    const label = parentName !== "" ? parentName + " · " + name : name;
-    items.push({ id: path.replace(/\//g, "~"), name: truncate(label, 40), count });
+    const path = String(parsed.path || "").replace(/^\/+|\/+$/g, "");
+    if (path.indexOf("category/") !== 0) {
+      continue; // /videos/ 就是「最新视频」，不重复出标签
+    }
+    const category = path.slice("category/".length);
+    if (category === "" || category === "movies") {
+      continue;
+    }
+    const id = category.replace(/\//g, "~");
+    if (seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+    const titleNode = first(section, (node) => node.tag === "h2" && hasClass(node, "jhvr-title"));
+    const name = titleNode ? clean(nodeText(titleNode)) : category;
+    items.push({ id, name: truncate(name || category, 40) });
   }
-  return sortedTaxonomyItems(items);
+  return items;
 }
 
 function studioTaxonomyItems(raw) {
@@ -1534,11 +1545,12 @@ function studioTaxonomyItems(raw) {
 function remoteCategories() {
   const items = [];
   try {
-    for (const entry of categoryTaxonomyItems(fetchTaxonomy(categoriesEndpoint))) {
+    const response = host.fetchText({ url: site + "/", referer: site + "/" });
+    for (const entry of homeCategoryItems(response.body)) {
       items.push(entry);
     }
   } catch (error) {
-    host.log(siteName + " 分类列表取失败：" + errorText(error));
+    host.log(siteName + " 首页分类取失败：" + errorText(error));
   }
   try {
     for (const entry of studioTaxonomyItems(fetchTaxonomy(studiosEndpoint))) {
@@ -1582,7 +1594,13 @@ module.exports = {
       return false;
     }
     const value = category.trim();
-    if (value === "" || value === "new-movies" || value === "old-movies" || isRankingCategory(value)) {
+    if (
+      value === "" ||
+      value === "new-movies" ||
+      value === "old-movies" ||
+      isRankingCategory(value) ||
+      countryPaths[value] !== undefined
+    ) {
       return true;
     }
     if (value.indexOf(studioPrefix) === 0) {
