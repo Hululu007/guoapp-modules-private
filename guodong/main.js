@@ -1176,14 +1176,28 @@ function playInfoOf(blob, randParam) {
 // 私有加密的 m3u8 里有一行 #EXT-X-KEY:MEATHOD=AES-128（拼写是错的，且不是标准 HLS 加密），
 // 播放器会忽略它；这里直接取掉，密钥改由 pesKey 字段交给 App。
 function playlistOf(url, referer) {
+  // CDN 偶发连接重置；同步重试三次，后续请求禁用缓存，避免拿到半成品列表。
   let body = "";
-  try {
-    const response = host.fetchText({ url: url, referer: referer, userAgent: userAgent });
-    body = text(response && response.body);
-  } catch (error) {
-    throw new Error("果洞短剧取播放列表失败：" + errorMessage(error));
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = host.fetchText({
+        url: url,
+        referer: referer,
+        userAgent: userAgent,
+        noCache: attempt > 0,
+      });
+      body = text(response && response.body);
+      if (body.indexOf("#EXTM3U") >= 0) break;
+    } catch (error) {
+      lastError = error;
+    }
+    body = "";
   }
-  if (body.indexOf("#EXTM3U") < 0) throw new Error("果洞短剧播放列表格式异常");
+  if (body.indexOf("#EXTM3U") < 0) {
+    const reason = lastError ? limitText(errorMessage(lastError), 100) : "返回内容为空或格式异常";
+    throw new Error("果洞短剧取播放列表失败：" + reason);
+  }
   return body
     .split(/\r?\n/)
     .filter((line) => !/^\s*#EXT-X-KEY:/i.test(line))

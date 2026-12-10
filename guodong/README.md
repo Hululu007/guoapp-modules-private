@@ -30,7 +30,7 @@
 
 ## 播放
 
-**0.5.0 起果洞可以在应用内直接播放**（需要 App 已带上 PES 解密代理，见下文）。详情页底部的 **复制链接**
+**0.5.0 起果洞可以在应用内直接播放，0.5.1 修复了音频解密**（需要 App 已带上 PES 解密代理，见下文）。详情页底部的 **复制链接**
 按钮仍然保留，浏览器里也能用站点自己的播放器看。
 
 - 分集地址是 hash 路由：`https://jellyhollow.com/#/play/<collectionId>?ep=<episodeIndex>`（`ep` 是 **0 基**）。
@@ -46,8 +46,8 @@
 ### 阿里云私有加密的解法
 
 果洞片源是阿里云私有加密（`EncryptType=AliyunVoDEncryption`）：TS 分片的框架是明文，但每个 PES 包的载荷
-用 AES-128-CBC（IV 全 0）加密，密钥不在网络上传输，由 Aliplayer 在页面内派生。模块按 Aliplayer 2.37.8 的
-算法离线复现了派生过程：
+按 16 字节块独立用 AES-128-ECB 加密（旧版误当成 CBC/IV=0，只解对第一块，音频会报解码错误），
+密钥不在网络上传输，由 Aliplayer 在页面内派生。模块按 Aliplayer 2.37.8 的算法离线复现了派生过程：
 
 1. `POST /api/videos/<collectionId>/episodes/<episodeIndex>/play-auth` 取 `playAuth`（base64 JSON，含阿里云 STS 临时凭据）。
 2. 随机生成 16 位字符串 `u`，用播放器内置的 512 位 RSA 公钥做 PKCS#1 v1.5 加密，作为 `Rand` 参数。
@@ -56,7 +56,7 @@
 4. 派生数据密钥：`k1 = md5(u)`，`iv = k1[8..24]`，`s = AES-128-CBC(rand, key=iv, iv=iv)`，
    `k2 = md5(u + s)[8..24]`，`dataKey = base64decode(AES-128-CBC(plaintext, key=k2, iv=iv))`，得到 16 字节密钥。
 5. 把 m3u8 地址、去掉 `#EXT-X-KEY:MEATHOD=…` 行的播放列表和 `pesKey` 一起交给 App，App 的本地代理在转发
-   TS 分片时逐个 PES 做 AES-128-CBC 解密，ExoPlayer / mpv 就能正常播放。
+   TS 分片时逐个 PES 做 AES-128-ECB 解密，ExoPlayer / mpv 就能正常播放。播放列表拉取失败会同步重试 3 次。
 
 RSA、MD5、AES 都在模块里用 `host.md5` / `host.aesCbcDecrypt` 加 BigInt 模幂实现，不依赖页面。
 

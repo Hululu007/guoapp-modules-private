@@ -1,8 +1,8 @@
 {
   "id": "guodong",
   "name": "果洞短剧",
-  "version": "0.5.0",
-  "description": "耽美短剧 · AI 漫剧 · 自动建号 · 账号登录 · 双镜像站自动择优 · App 内解密播放",
+  "version": "0.5.1",
+  "description": "耽美短剧 · AI 漫剧 · 自动建号 · 账号登录 · 双镜像站自动择优 · App 内解密播放（修复音频）",
   "runtime": "js",
   "api": 1,
   "adult": true,
