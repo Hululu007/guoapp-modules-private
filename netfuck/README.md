@@ -17,6 +17,7 @@
 - TOP 20 排行直接读首页 `section` 里的 `data-jhvr-panel="day|week|month"` 面板（`article.jhvr-card`），名次取自 `jhvr-rank-number` 并显示为「第 N 名」，避免列表起点不同导致第 1 名对不上。
 - 厂牌走 `/wp-json/wp/v2/jh_movie_studio`，按条目数排序。厂牌页默认只展示精选视频，链接固定带 `?jh_studio_view=videos` 才是完整视频列表，分页形如 `/movies/studio/coat/page/2/?jh_studio_view=videos`。
 - 列表页有三种卡片：视频页（`/videos/`、`/category/*`、厂牌页）是 `div.videopost`，视频排行页（`/videos/today/` 等）是 `article.videopost`，链接都是单段 `/<slug>/`；电影与电影排行页（`/movies/` 系列）是 `article.jh-movies-card`，链接是 `/movies/<slug>/`。厂牌页同时有视频区和电影区，优先取视频区。
+- slug 允许百分号编码和原始 Unicode：`host.parseUrl` 可能把假名/汉字解码回原样，只认 ASCII 会把这类视频整条过滤。卡片解析和详情入口统一走 `encodeSlugSegment`，已编码（含 `%xx`）的原样保留，原始假名/汉字重新编码后再拼 URL。
 - 目录和搜索走站点的 WordPress 列表页（`/videos/`、`/movies/`、`/category/<分类>/`、`/movies/studio/<厂牌>/?jh_studio_view=videos`、`/?s=<关键词>`），分页形如 `<列表>/page/2/`（带查询串时插在其前面）；不吐翻页链接时按满页推定还有下一页，并用 `?paged=N` 兜底；同一页内容重复就停。站点电影总数 168，其中日本 72、欧美 92，国家归档各 3 页和 4 页。
 - 站点文章量很大（十余万），只用列表页和搜索，不拉全量目录。
 - 详情页的播放器是 `div.video-player[data-src]` 里的第三方嵌入页（StreamTape、VOE（hypeboy.link）、DOOD（my3cloud.com）、BYSE（1069.website）），也可能是页面里的 `<video>` 直链。播放链路与 javboys 模块同步：StreamTape 执行嵌入页脚本表达式算出 `get_video` 直链 → VOE 解码嵌入页 `application/json` 配置得到 HLS → LuluStream → DOOD（`pass_md5`；嵌入页要求人机验证时提示换线路）→ 嵌入 → BYSE（接口带 PoW 与加密，只能排最后）。选中的线路解析失败时自动顺延到下一条；播放器换到未声明的域名时，报错会直接写出那个域名。
