@@ -48,7 +48,14 @@
 
 ## 播放
 
-播放走 `GET /api/v1.0/sc/videos/<id>/<slug>/play`，必须带登录会话 Cookie。返回的 `m3u8`（回退 `dash`）交给应用内播放器，并把会话 Cookie 一并传给播放代理。未登录时接口会返回「需要登录」，模块提示先在模块账号里登录。播放地址每次现取，不缓存。
+播放走 `GET /api/v1.0/sc/videos/<id>/<slug>/play`，必须带登录会话 Cookie。未登录时接口会返回「需要登录」，模块提示先在模块账号里登录。播放地址每次现取，不缓存，并把会话 Cookie 一并传给播放代理。
+
+v0.1.3 起返回 `drm` 与 `subtitles`，交给应用的 license-based DRM 链路：
+
+- 站点按 UA 下发 DRM：Android / 桌面 UA 返回 `drm.widevine` + `drm.playready`（配 DASH CENC），iOS Safari UA 返回 `drm.fairplay`（配 HLS SAMPLE-AES / `skd://`）。模块固定使用 Android UA，因此优先取 `data.dash`（回退 `noccDash`、`m3u8`），并把 `widevine.LA_URL`（回退 `playready.LA_URL`）作为 `media.drm.licenseUrl`。
+- 应用把 license URL 换成本机回环代理地址，Android Media3 用 `DrmConfiguration` 发起许可证挑战；`ExpressPlayToken` 只留在应用侧，诊断日志不记录 query。模块不带 `contentKeys`（Widevine L1 密钥不出 TEE），因此没有 `decryptedUrl`，只能本机播放，不能导出明文下载 / 投屏。
+- 字幕：DASH 清单没有字幕轨，模块额外请求一次 `data.m3u8` 主清单，解析 `#EXT-X-MEDIA:TYPE=SUBTITLES`（共 11 条，含简中 / 繁中 / English），把字幕播放列表 URL（带主清单的 `hdnts` 签名）放进 `media.subtitles`。应用回环代理会把 WebVTT 播放列表展开合并成单个明文 VTT，供 Android Media3 / mpv 全平台加载；简中默认选中。
+- DRM 播放目前只在 Android 实现；iOS / FairPlay 与桌面 DRM 待定，字幕选择是全平台的。
 
 ## 说明
 

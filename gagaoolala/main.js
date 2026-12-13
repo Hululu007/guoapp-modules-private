@@ -422,6 +422,91 @@ function logoutAccount() {
   return accountStatus();
 }
 
+// 站点按 UA 下发 DRM：Android / 桌面是 Widevine + PlayReady（配 DASH CENC），
+// iOS Safari 是 FairPlay（配 HLS SAMPLE-AES）。本轮只在 Android 实现 DRM 播放。
+function drmConfig(data) {
+  const info = data && typeof data.drm === "object" && data.drm !== null ? data.drm : null;
+  if (!info) {
+    return null;
+  }
+  const widevine = info.widevine && typeof info.widevine === "object" ? info.widevine : null;
+  const playready = info.playready && typeof info.playready === "object" ? info.playready : null;
+  const widevineURL = widevine ? cleanText(widevine.LA_URL) : "";
+  const playreadyURL = playready ? cleanText(playready.LA_URL) : "";
+  if (widevineURL !== "") {
+    return { scheme: "widevine", licenseUrl: widevineURL };
+  }
+  if (playreadyURL !== "") {
+    return { scheme: "playready", licenseUrl: playreadyURL };
+  }
+  return null;
+}
+
+// HLS 主清单带 11 条 #EXT-X-MEDIA:TYPE=SUBTITLES。DASH 清单没有字幕轨，
+// 所以把字幕播放列表显式交给 core：回环代理会把它展开成单个 WebVTT，
+// 供 Android Media3 / mpv 全平台作为外挂字幕加载。
+function subtitleTracks(m3u8URL, cookie) {
+  const address = absoluteUrl(m3u8URL);
+  if (address === "") {
+    return [];
+  }
+  let body = "";
+  try {
+    const response = host.fetch({
+      url: address,
+      method: "GET",
+      headers: {
+        Accept: "*/*",
+        "User-Agent": userAgent,
+        Referer: origin + "/",
+        Cookie: cookie,
+      },
+      timeoutMs: 20000,
+      limit: 1 << 20,
+    });
+    body = typeof response.body === "string" ? response.body : "";
+  } catch (error) {
+    return [];
+  }
+  if (body.indexOf("#EXTM3U") < 0) {
+    return [];
+  }
+  const queryIndex = address.indexOf("?");
+  const base = queryIndex >= 0 ? address.slice(0, queryIndex) : address;
+  const query = queryIndex >= 0 ? address.slice(queryIndex) : "";
+  const prefix = base.slice(0, base.lastIndexOf("/") + 1);
+  const tracks = [];
+  for (const line of body.split(/\r?\n/)) {
+    if (line.indexOf("#EXT-X-MEDIA:") !== 0 || line.indexOf("TYPE=SUBTITLES") < 0) {
+      continue;
+    }
+    const uri = /URI="([^"]+)"/.exec(line);
+    if (!uri) {
+      continue;
+    }
+    const name = /NAME="([^"]+)"/.exec(line);
+    const lang = /LANGUAGE="([^"]+)"/.exec(line);
+    const reference = uri[1];
+    const url = /^https?:\/\//i.test(reference)
+      ? reference
+      : prefix + reference.replace(/^\.\//, "") + query;
+    tracks.push({
+      url,
+      label: cleanText(name ? name[1] : "") || cleanText(lang ? lang[1] : "") || "字幕",
+      language: cleanText(lang ? lang[1] : ""),
+      mimeType: "text/vtt",
+      headers: {},
+    });
+  }
+  for (const track of tracks) {
+    if (track.language === "zh-Hans" || track.label === "简体中文") {
+      track.default = true;
+      break;
+    }
+  }
+  return tracks;
+}
+
 function playUrl(task) {
   const parsed = chapterKey(task);
   if (!parsed) {
@@ -437,7 +522,12 @@ function playUrl(task) {
   if (!data || typeof data !== "object") {
     throw new Error(siteName + " 未返回播放地址");
   }
-  const address = absoluteUrl(data.m3u8) || absoluteUrl(data.dash);
+  const drm = drmConfig(data);
+  // Widevine / PlayReady 必须配 DASH（CENC）；HLS 是 FairPlay SAMPLE-AES，
+  // Android Media3 无法用 Widevine 解它。
+  const address = drm
+    ? absoluteUrl(data.dash) || absoluteUrl(data.noccDash) || absoluteUrl(data.m3u8)
+    : absoluteUrl(data.m3u8) || absoluteUrl(data.dash);
   if (address === "") {
     throw new Error(siteName + " 该片暂无可播放地址");
   }
@@ -451,6 +541,21 @@ function playUrl(task) {
       userAgent,
     },
   };
+  if (drm) {
+    media.drm = {
+      scheme: drm.scheme,
+      licenseUrl: drm.licenseUrl,
+      // ExpressPlay 靠 licenseUrl 里的 ExpressPlayToken 鉴权，不需要额外请求头；
+      // 站点 Cookie 只用于 /api，回环 license 代理不会把它发给第三方。
+      requestMode: "arraybuffer",
+      licenseHeaders: {},
+      multiSession: false,
+    };
+  }
+  const subtitles = subtitleTracks(data.m3u8, current.cookie);
+  if (subtitles.length > 0) {
+    media.subtitles = subtitles;
+  }
   if (data.duration) {
     const seconds = parseInt(data.duration, 10);
     if (seconds > 0) {
