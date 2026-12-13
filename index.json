@@ -17,6 +17,21 @@
       }
     },
     {
+      "id": "gagaoolala",
+      "name": "GagaOOLala",
+      "version": "0.1.0",
+      "description": "LGBTQ+ 正版串流：竖屏微剧 · 免费 · BL · 男同 · 女同 · 酷儿，支持账号登录",
+      "api": 1,
+      "adult": true,
+      "repo": "jqk4388/guoapp-modules-private",
+      "tag": "gagaoolala-v0.1.0",
+      "path": "gagaoolala",
+      "sha256": {
+        "manifest.json": "1550d5715f57095c4f34b7ef55f06d30d23c7119c60fb43adefd353a723d44ed",
+        "main.js": "12356b82fd7c962bc7fae0fcbda8b6b076aec271543e09ce0d847b878cee61a3"
+      }
+    },
+    {
       "id": "gayfusion",
       "name": "GayFusion",
       "version": "0.2.5",

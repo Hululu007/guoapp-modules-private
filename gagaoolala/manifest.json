@@ -1,0 +1,28 @@
+{
+  "id": "gagaoolala",
+  "name": "GagaOOLala",
+  "version": "0.1.0",
+  "description": "LGBTQ+ 正版串流：竖屏微剧 · 免费 · BL · 男同 · 女同 · 酷儿，支持账号登录",
+  "runtime": "js",
+  "api": 1,
+  "adult": true,
+  "hosts": [
+    "www.gagaoolala.com",
+    "gagaoolala.com",
+    "img.gagaoolala.com",
+    "*.gagaoolala.com"
+  ],
+  "capabilities": [
+    "search",
+    "account"
+  ],
+  "aliases": [
+    "www.gagaoolala.com",
+    "gagaoolala.com"
+  ],
+  "hostSuffixes": [
+    ".gagaoolala.com",
+    "gagaoolala.com"
+  ],
+  "baseUrl": "https://www.gagaoolala.com"
+}

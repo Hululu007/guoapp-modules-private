@@ -1,0 +1,48 @@
+# GagaOOLala
+
+小果影视（guoapp）站源模块，接口第 1 版。
+
+- 内容：LGBTQ+ 正版串流，站点 https://www.gagaoolala.com/
+- 功能：六个标签分类、搜索、详情、账号登录、应用内播放
+- 限制级：是（站点含成人向内容）
+
+## 安装
+
+在应用「模块」页从 zip 安装，或把本目录放到数据目录的 `modules/gagaoolala/`。
+
+## 分类
+
+| 分类 | 数据来源 |
+| --- | --- |
+| 竖屏 | `GET /api/v3.0/sc/playlists/vertical`（合并各歌单并去重） |
+| 免费 | `GET /api/v3.0/sc/playlists/free` |
+| BL | `GET /api/v3.0/sc/playlists/categories/4/bl` |
+| 男同 | `GET /api/v3.0/sc/playlists/categories/1/gay` |
+| 女同 | `GET /api/v3.0/sc/playlists/categories/2/lesbian` |
+| 酷儿 | `GET /api/v3.0/sc/playlists/categories/3/queer` |
+
+分类与搜索接口一次返回全量视频，模块按 24 条一页在本地分页；同一视频在多个歌单里出现时按 ID 去重。视频名称取简中数据（`sc`）的 `name`，回退到 `name_local`。
+
+搜索走 `GET /api/v3.0/sc/playlists/search?q=...`。
+
+## 详情与分集
+
+详情走 `GET /api/v3.0/sc/videos/<id>/<slug>`。有分集的影片把 `episodes` 排成分集列表，分集 ID 编进 `chapter.id`（`视频ID|slug` 的播放标识），没有分集的影片生成一个「正片」分集。
+
+## 账号
+
+- 站点所有影片（含免费）播放都需要登录，因此模块提供账号登录：邮箱 + 密码。
+- 登录走 `POST /api/v2.0/sc/user/login`（`email` / `passwd`），成功后从 `Set-Cookie` 取 `PHPSESSID` 存在模块状态 `session` 里；接口成功但没拿到会话会报错提示重试。
+- 登录状态通过带会话 Cookie 请求 `/sc/home`，解析页面里的 `isLoggedIn` 校验；失效时清掉本地会话。
+- 退出登录只清本地会话，不改站点服务端状态。
+- 注册入口：`https://www.gagaoolala.com/sc/landing`，模块在账号页给出注册链接。
+
+## 播放
+
+播放走 `GET /api/v1.0/sc/videos/<id>/<slug>/play`，必须带登录会话 Cookie。返回的 `m3u8`（回退 `dash`）交给应用内播放器，并把会话 Cookie 一并传给播放代理。未登录时接口会返回「需要登录」，模块提示先在模块账号里登录。播放地址每次现取，不缓存。
+
+## 说明
+
+- 站点接口统一 `{ success, msg, data }`，`success` 为 1 才算成功。
+- 列表接口数据量较大（免费 1MB、分类约 0.5MB），请求上限设为 16MB。
+- 标题、简介、封面、演员、标签等信息取站点返回的字段，缺项自动留空。
