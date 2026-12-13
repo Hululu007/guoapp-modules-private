@@ -350,6 +350,8 @@ function accountStatus() {
 }
 
 function loginPage() {
+  // 网页会在登录页 HTML 里输出 csrf，但实际提交的登录表单并不带这个字段。
+  // 这里只取 GET 下发的 PHPSESSID；POST 时多带 csrf 会被站点判为「登入失败」。
   const response = host.fetch({
     url: origin + "/" + language + "/user/login",
     method: "GET",
@@ -357,11 +359,7 @@ function loginPage() {
     timeoutMs: 20000,
     limit: 1 << 20,
   });
-  const body = typeof response.body === "string" ? response.body : "";
-  const csrfMatch = /"csrf"\s*:\s*"([a-f0-9]+)"/i.exec(body);
-  const csrf = csrfMatch ? csrfMatch[1] : "";
-  const cookie = rememberCookie(response);
-  return { csrf, cookie };
+  return { cookie: rememberCookie(response) };
 }
 
 function formRequest(path, form, cookie) {
@@ -397,11 +395,7 @@ function loginAccount(identifier, password) {
     throw new Error("请输入 " + siteName + " 的邮箱和密码");
   }
   const page = loginPage();
-  if (page.csrf === "") {
-    throw new Error(siteName + " 登录页未取得安全令牌，请稍后重试");
-  }
   const response = formRequest("/" + language + "/user/login", {
-    csrf: page.csrf,
     email,
     passwd: secret,
   }, page.cookie);

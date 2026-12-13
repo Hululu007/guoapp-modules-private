@@ -36,7 +36,8 @@
 ## 账号
 
 - 站点所有影片（含免费）播放都需要登录，因此模块提供账号登录：邮箱 + 密码。
-- 登录完全照搬网页表单流程：先 `GET /sc/user/login` 取登录页里的 `csrf` 与 `PHPSESSID`，再以表单方式 `POST /sc/user/login`（`csrf` / `email` / `passwd`，`application/x-www-form-urlencoded`）并带上会话 Cookie；成功后从 `Set-Cookie` 取新的 `PHPSESSID` 存入模块状态 `session`。
+- 登录完全照搬网页表单流程：先 `GET /sc/user/login` 取 `PHPSESSID`，再以表单方式 `POST /sc/user/login`（只提交 `email` / `passwd`，`application/x-www-form-urlencoded`）并带上会话 Cookie；成功后把会话 Cookie 存入模块状态 `session`。
+- 浏览器抓包确认：网页虽然会在登录页 HTML 里输出 `csrf`，但真实登录请求**不带** `csrf` 字段；旧版本多带 `csrf` 会被站点直接判为「登入失败」，v0.1.2 已修正。
 - 注意：站点的 `/api/v2.0/<lang>/user/login` 是另一套接口，用网页账号登录会回「登入失败 / Incorrect email or password」，所以模块不走它。
 - 登录失败时把站点返回的 `msg` 原样提示给用户。
 - 登录状态通过带会话 Cookie 请求 `/sc/home`，解析页面里的 `isLoggedIn` 校验；失效时清掉本地会话。
