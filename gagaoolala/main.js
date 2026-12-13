@@ -197,6 +197,10 @@ function dramaOf(video) {
     year: String(video.year_released || ""),
     remark: cleanText(video.duration_min) ? String(video.duration_min) + " 分钟" : "",
   };
+  const free = parseInt(video.is_free, 10);
+  if (free === 0) {
+    drama.vip = true;
+  }
   const episodeCount = parseInt(video.episode, 10);
   if (episodeCount > 0) {
     drama.totalEpisode = episodeCount;
@@ -284,7 +288,7 @@ function detailOf(sourceId) {
       chapters.push({
         id: host.chapterId(drama.sourceId, episodeId + "|" + episodeSlug),
         source: host.source,
-        title: cleanText(episode.name) || "第 " + (index + 1) + " 集",
+        title: "EP" + (parseInt(episode.episode, 10) || index + 1),
         currentEpisode: parseInt(episode.episode, 10) || index + 1,
         pageUrl: cleanText(episode.url),
       });
@@ -339,23 +343,79 @@ function accountStatus() {
       status.message = "登录已过期，请重新登录";
     }
   } catch (error) {
-    status.loggedIn = true;
+    status.loggedIn = current.loggedIn === true;
     status.message = "登录状态暂无法验证，播放失败时请重新登录";
   }
   return status;
 }
 
+function loginPage() {
+  const response = host.fetch({
+    url: origin + "/" + language + "/user/login",
+    method: "GET",
+    headers: { "User-Agent": userAgent, Referer: origin + "/" + language + "/home" },
+    timeoutMs: 20000,
+    limit: 1 << 20,
+  });
+  const body = typeof response.body === "string" ? response.body : "";
+  const csrfMatch = /"csrf"\s*:\s*"([a-f0-9]+)"/i.exec(body);
+  const csrf = csrfMatch ? csrfMatch[1] : "";
+  const cookie = rememberCookie(response);
+  return { csrf, cookie };
+}
+
+function formRequest(path, form, cookie) {
+  const pairs = [];
+  Object.keys(form).forEach((key) => {
+    pairs.push(encodeURIComponent(key) + "=" + encodeURIComponent(form[key]));
+  });
+  const request = {
+    url: origin + path,
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+      Accept: "application/json, text/plain, */*",
+      "X-Requested-With": "XMLHttpRequest",
+      "User-Agent": userAgent,
+      Origin: origin,
+      Referer: origin + "/" + language + "/user/login",
+    },
+    body: pairs.join("&"),
+    timeoutMs: 25000,
+    limit: 1 << 20,
+  };
+  if (cookie) {
+    request.headers.Cookie = cookie;
+  }
+  return host.fetch(request);
+}
+
 function loginAccount(identifier, password) {
-  const email = cleanText(identifier);
-  if (email === "" || password === "") {
+  const email = String(identifier === undefined || identifier === null ? "" : identifier).trim();
+  const secret = String(password === undefined || password === null ? "" : password);
+  if (email === "" || secret === "") {
     throw new Error("请输入 " + siteName + " 的邮箱和密码");
   }
-  const result = apiRequest("/v2.0/" + language + "/user/login", {
-    method: "POST",
-    body: { email, passwd: password, password },
-  });
-  const cookie = rememberCookie(result.response) || cookieOf(session().cookie);
-  requireSuccess(result);
+  const page = loginPage();
+  if (page.csrf === "") {
+    throw new Error(siteName + " 登录页未取得安全令牌，请稍后重试");
+  }
+  const response = formRequest("/" + language + "/user/login", {
+    csrf: page.csrf,
+    email,
+    passwd: secret,
+  }, page.cookie);
+  const cookie = rememberCookie(response) || page.cookie;
+  let parsed = null;
+  try {
+    parsed = JSON.parse(typeof response.body === "string" ? response.body : "");
+  } catch (error) {
+    throw new Error(siteName + " 登录响应无法解析");
+  }
+  if (!parsed || parsed.success !== 1) {
+    const message = cleanText(parsed && parsed.msg);
+    throw new Error(message !== "" ? message : siteName + " 登录失败，请检查邮箱和密码");
+  }
   if (cookie === "") {
     throw new Error(siteName + " 登录成功但未取得会话，请重试");
   }

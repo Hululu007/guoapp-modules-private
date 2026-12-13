@@ -27,15 +27,23 @@
 
 ## 详情与分集
 
-详情走 `GET /api/v3.0/sc/videos/<id>/<slug>`。有分集的影片把 `episodes` 排成分集列表，分集 ID 编进 `chapter.id`（`视频ID|slug` 的播放标识），没有分集的影片生成一个「正片」分集。
+详情走 `GET /api/v3.0/sc/videos/<id>/<slug>`。有分集的影片把 `episodes` 排成分集列表，分集标题按网页显示为 `EP1`、`EP2`、`EP3`（只取集数，不带剧名）；分集 ID 编进 `chapter.id`（`视频ID|slug` 的播放标识），没有分集的影片生成一个「正片」分集。
+
+## 免费与 VIP 角标
+
+站点在免费视频左上角标「免费 / 部分免费 / 首集免费」（`is_free` 为 1/2/3），未标注的（`is_free` 为 0）需要 VIP。模块按此对应到 App：免费视频**不标注**，需要 VIP 的视频由 App 在右上角显示金色 VIP 角标（`drama.vip = true`）。
 
 ## 账号
 
 - 站点所有影片（含免费）播放都需要登录，因此模块提供账号登录：邮箱 + 密码。
-- 登录走 `POST /api/v2.0/sc/user/login`（`email` / `passwd`），成功后从 `Set-Cookie` 取 `PHPSESSID` 存在模块状态 `session` 里；接口成功但没拿到会话会报错提示重试。
+- 登录完全照搬网页表单流程：先 `GET /sc/user/login` 取登录页里的 `csrf` 与 `PHPSESSID`，再以表单方式 `POST /sc/user/login`（`csrf` / `email` / `passwd`，`application/x-www-form-urlencoded`）并带上会话 Cookie；成功后从 `Set-Cookie` 取新的 `PHPSESSID` 存入模块状态 `session`。
+- 注意：站点的 `/api/v2.0/<lang>/user/login` 是另一套接口，用网页账号登录会回「登入失败 / Incorrect email or password」，所以模块不走它。
+- 登录失败时把站点返回的 `msg` 原样提示给用户。
 - 登录状态通过带会话 Cookie 请求 `/sc/home`，解析页面里的 `isLoggedIn` 校验；失效时清掉本地会话。
 - 退出登录只清本地会话，不改站点服务端状态。
 - 注册入口：`https://www.gagaoolala.com/sc/landing`，模块在账号页给出注册链接。
+
+如果网页上用同一账号密码也登不进去，那是站点账号本身的问题（密码错误、第三方账号未设密码、或被风控），模块改不了；请先在网页确认能登录。
 
 ## 播放
 
