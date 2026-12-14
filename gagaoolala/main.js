@@ -476,7 +476,7 @@ function masterPlaylist(m3u8URL, cookie) {
   const base = queryIndex >= 0 ? address.slice(0, queryIndex) : address;
   const query = queryIndex >= 0 ? address.slice(queryIndex) : "";
   const prefix = base.slice(0, base.lastIndexOf("/") + 1);
-  return { body, prefix, query };
+  return { body, prefix, query, address };
 }
 
 function subtitleTracks(master) {
@@ -517,11 +517,25 @@ function subtitleTracks(master) {
 
 // 主清单的 #EXT-X-STREAM-INF 与 DASH Representation 一一对应：
 // 2534x1080 / 1690x720 / 1126x480 / 844x360 / 564x240。
+// 子清单只有视频：音频与字幕是独立的 #EXT-X-MEDIA 渲染，直接把子清单当线路
+// 会丢声音和字幕。所以每个档位合成一份「该视频层 + 全部渲染」的主清单交给
+// core（playlist 字段），回环代理按主清单地址改写后再播放。
 function videoVariants(master) {
   if (!master) {
     return { variants: [], qualities: [] };
   }
   const lines = master.body.split(/\r?\n/);
+  const header = [];
+  const renditions = [];
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (line.indexOf("#EXT-X-MEDIA:") === 0) {
+      renditions.push(line);
+    } else if (line.indexOf("#EXT-X-VERSION:") === 0 || line.indexOf("#EXT-X-INDEPENDENT-SEGMENTS") === 0) {
+      header.push(line);
+    }
+  }
+  const inline = renditions.length > 0 && master.address !== "";
   const variants = [];
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index].trim();
@@ -540,6 +554,15 @@ function videoVariants(master) {
       break;
     }
     if (child === "" || !(height > 0)) {
+      continue;
+    }
+    if (inline) {
+      variants.push({
+        url: master.address,
+        playlist: ["#EXTM3U", ...header, ...renditions, line, child].join("\n") + "\n",
+        quality: height,
+        referer: origin + "/",
+      });
       continue;
     }
     const url = /^https?:\/\//i.test(child)
@@ -612,11 +635,16 @@ function playUrl(task) {
     // 声明同一个 DASH/HLS 清单里的分辨率档位，让清晰度面板不再只有「自动」。
     media.qualities = levels.qualities;
   }
-  // 无 DRM 时 HLS 子清单可直接作为独立线路，core 会按 quality 过滤；
-  // 有 DRM 时子清单是 FairPlay SAMPLE-AES，不能给 Android Widevine 播，
-  // 只保留档位声明，由 ExoPlayer 在 DASH 清单内做 TrackSelectionOverride。
+  // 无 DRM 时各档位以合成主清单作为独立线路（含音频与字幕渲染），core 按 quality
+  // 过滤；每条线路都带上外挂字幕，保证切到任一档位 plan.subtitles 都完整。
+  // 有 DRM 时只保留档位声明，由 ExoPlayer 在 DASH 清单内做 TrackSelectionOverride。
   if (!drm && levels.variants.length > 0) {
     media.variants = levels.variants;
+    if (media.subtitles) {
+      for (const variant of media.variants) {
+        variant.subtitles = media.subtitles;
+      }
+    }
   }
   if (data.duration) {
     const seconds = parseInt(data.duration, 10);
