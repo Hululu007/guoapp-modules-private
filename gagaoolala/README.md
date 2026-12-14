@@ -65,6 +65,14 @@ v0.1.3 起返回 `drm` 与 `subtitles`，交给应用的 license-based DRM 链�
 - 无 DRM 时附带 `media.variants`：HLS 子清单作为独立播放线路，core 按 `quality` 过滤；URL 同样继承主清单的 `hdnts` 签名。
 - 有 DRM 时**不**给 variants：HLS 子清单是 FairPlay `SAMPLE-AES` / `skd://`，Android Widevine 解不了，当作线路会变成无法播放的兜底。此时只保留 `qualities`，由 Android ExoPlayer 在 DASH 清单内用 `TrackSelectionOverride` 无缝锁定对应高度的视频轨，不重新 open 地址、不中断 license 会话与播放进度。
 
+### v0.1.6 登录会话
+
+- 站点的 PHPSESSID 为 8 小时滑动会话，闲置会被回收；应用在播放期间每 20 分钟调用一次 `account("status")`（`GET /sc/home`）续期。
+- 任何带 Cookie 的接口响应若下发新的 `PHPSESSID`，模块立即写回会话，避免拿着旧会话被判定为过期。
+- `account("status")` 只在页面明确返回 `"isLoggedIn":false` 时清除会话；风控页 / 维护页等没有登录标记的响应按「暂无法验证」处理，不再误清登录。
+- 播放接口返回登录类错误时清除会话并提示「登录已过期，请重新登录」。
+- 许可证请求附带站点 `Origin`，与网页播放器的跨域许可证请求一致。
+
 ## 说明
 
 - 站点接口统一 `{ success, msg, data }`，`success` 为 1 才算成功。

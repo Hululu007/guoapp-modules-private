@@ -84,6 +84,16 @@ function saveSession(value) {
   writeState("session", value || {});
 }
 
+function syncSessionCookie(response) {
+  const rotated = rememberCookie(response);
+  const current = session();
+  const stored = cookieOf(current.cookie);
+  if (rotated === "" || stored === "" || rotated === stored) {
+    return;
+  }
+  writeState("session", Object.assign({}, current, { cookie: rotated }));
+}
+
 function cookieOf(value) {
   return cleanText(value).replace(/;.*$/, "").trim();
 }
@@ -133,6 +143,9 @@ function apiRequest(path, options) {
     request.body = JSON.stringify(input.body);
   }
   const response = host.fetch(request);
+  if (input.cookie) {
+    syncSessionCookie(response);
+  }
   let parsed = null;
   try {
     parsed = JSON.parse(typeof response.body === "string" ? response.body : "");
@@ -326,6 +339,7 @@ function accountStatus() {
     return status;
   }
   try {
+    // 站点会在部分请求里轮换 PHPSESSID，先同步再判断，避免拿着旧会话误判过期。
     const response = host.fetch({
       url: origin + "/" + language + "/home",
       method: "GET",
@@ -335,8 +349,15 @@ function accountStatus() {
     });
     const body = typeof response.body === "string" ? response.body : "";
     const match = /"isLoggedIn"\s*:\s*(true|false)/.exec(body);
+    if (match !== null) {
+      syncSessionCookie(response);
+    }
     status.loggedIn = match !== null && match[1] === "true";
-    if (!status.loggedIn) {
+    if (match === null) {
+      // 页面里没有登录标记（风控页、维护页等），不能据此判定登录失效。
+      status.loggedIn = current.loggedIn === true;
+      status.message = "登录状态暂无法验证，播放失败时请重新登录";
+    } else if (!status.loggedIn) {
       saveSession(null);
       status.account = "";
       status.name = "";
@@ -591,6 +612,10 @@ function playUrl(task) {
   }
   const path = "/v1.0/" + language + "/videos/" + encodeURIComponent(parsed.id) + "/" + encodeURIComponent(parsed.slug) + "/play";
   const result = apiRequest(path, { cookie: current.cookie });
+  if (result.json.success !== 1 && /登[录入]|login/i.test(cleanText(result.json.msg))) {
+    saveSession(null);
+    throw new Error(siteName + " 登录已过期，请重新登录");
+  }
   const data = requireSuccess(result);
   if (!data || typeof data !== "object") {
     throw new Error(siteName + " 未返回播放地址");
@@ -619,9 +644,10 @@ function playUrl(task) {
       scheme: drm.scheme,
       licenseUrl: drm.licenseUrl,
       // ExpressPlay 靠 licenseUrl 里的 ExpressPlayToken 鉴权，不需要额外请求头；
-      // 站点 Cookie 只用于 /api，回环 license 代理不会把它发给第三方。
+      // 站点 Cookie 只用于 /api，回环 license 代理不会把它发给第三方，
+      // 只带上站点 Origin，与网页播放器的跨域许可证请求一致。
       requestMode: "arraybuffer",
-      licenseHeaders: {},
+      licenseHeaders: { Origin: origin },
       multiSession: false,
     };
   }
