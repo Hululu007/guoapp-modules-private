@@ -57,6 +57,14 @@ v0.1.3 起返回 `drm` 与 `subtitles`，交给应用的 license-based DRM 链�
 - 字幕：DASH 清单没有字幕轨，模块额外请求一次 `data.m3u8` 主清单，解析 `#EXT-X-MEDIA:TYPE=SUBTITLES`（共 11 条，含简中 / 繁中 / English），把字幕播放列表 URL（带主清单的 `hdnts` 签名）放进 `media.subtitles`。应用回环代理会把 WebVTT 播放列表展开合并成单个明文 VTT，供 Android Media3 / mpv 全平台加载；简中默认选中。
 - DRM 播放目前只在 Android 实现；iOS / FairPlay 与桌面 DRM 待定，字幕选择是全平台的。
 
+### v0.1.4 分辨率切换
+
+主清单同时带 5 条 `#EXT-X-STREAM-INF` 视频变体（2534x1080 / 1690x720 / 1126x480 / 844x360 / 564x240），与 DASH MPD 的 5 个 video `Representation` 一一对应。模块在解析字幕时复用同一次主清单请求，额外解析这些变体：
+
+- `media.qualities = [1080, 720, 480, 360, 240]`：声明档位，应用清晰度面板不再只有「自动」。
+- 无 DRM 时附带 `media.variants`：HLS 子清单作为独立播放线路，core 按 `quality` 过滤；URL 同样继承主清单的 `hdnts` 签名。
+- 有 DRM 时**不**给 variants：HLS 子清单是 FairPlay `SAMPLE-AES` / `skd://`，Android Widevine 解不了，当作线路会变成无法播放的兜底。此时只保留 `qualities`，由 Android ExoPlayer 在 DASH 清单内用 `TrackSelectionOverride` 无缝锁定对应高度的视频轨，不重新 open 地址、不中断 license 会话与播放进度。
+
 ## 说明
 
 - 站点接口统一 `{ success, msg, data }`，`success` 为 1 才算成功。

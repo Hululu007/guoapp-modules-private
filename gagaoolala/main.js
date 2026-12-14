@@ -442,13 +442,14 @@ function drmConfig(data) {
   return null;
 }
 
-// HLS 主清单带 11 条 #EXT-X-MEDIA:TYPE=SUBTITLES。DASH 清单没有字幕轨，
-// 所以把字幕播放列表显式交给 core：回环代理会把它展开成单个 WebVTT，
-// 供 Android Media3 / mpv 全平台作为外挂字幕加载。
-function subtitleTracks(m3u8URL, cookie) {
+// HLS 主清单带 11 条 #EXT-X-MEDIA:TYPE=SUBTITLES 与 5 条 #EXT-X-STREAM-INF。
+// DASH 清单没有字幕轨，所以把字幕播放列表显式交给 core：回环代理会把它
+// 展开成单个 WebVTT，供 Android Media3 / mpv 全平台作为外挂字幕加载。
+// 同时解析变体分辨率，供清晰度面板与 ExoPlayer 视频轨切换使用。
+function masterPlaylist(m3u8URL, cookie) {
   const address = absoluteUrl(m3u8URL);
   if (address === "") {
-    return [];
+    return null;
   }
   let body = "";
   try {
@@ -466,17 +467,24 @@ function subtitleTracks(m3u8URL, cookie) {
     });
     body = typeof response.body === "string" ? response.body : "";
   } catch (error) {
-    return [];
+    return null;
   }
   if (body.indexOf("#EXTM3U") < 0) {
-    return [];
+    return null;
   }
   const queryIndex = address.indexOf("?");
   const base = queryIndex >= 0 ? address.slice(0, queryIndex) : address;
   const query = queryIndex >= 0 ? address.slice(queryIndex) : "";
   const prefix = base.slice(0, base.lastIndexOf("/") + 1);
+  return { body, prefix, query };
+}
+
+function subtitleTracks(master) {
+  if (!master) {
+    return [];
+  }
   const tracks = [];
-  for (const line of body.split(/\r?\n/)) {
+  for (const line of master.body.split(/\r?\n/)) {
     if (line.indexOf("#EXT-X-MEDIA:") !== 0 || line.indexOf("TYPE=SUBTITLES") < 0) {
       continue;
     }
@@ -489,7 +497,7 @@ function subtitleTracks(m3u8URL, cookie) {
     const reference = uri[1];
     const url = /^https?:\/\//i.test(reference)
       ? reference
-      : prefix + reference.replace(/^\.\//, "") + query;
+      : master.prefix + reference.replace(/^\.\//, "") + master.query;
     tracks.push({
       url,
       label: cleanText(name ? name[1] : "") || cleanText(lang ? lang[1] : "") || "字幕",
@@ -505,6 +513,48 @@ function subtitleTracks(m3u8URL, cookie) {
     }
   }
   return tracks;
+}
+
+// 主清单的 #EXT-X-STREAM-INF 与 DASH Representation 一一对应：
+// 2534x1080 / 1690x720 / 1126x480 / 844x360 / 564x240。
+function videoVariants(master) {
+  if (!master) {
+    return { variants: [], qualities: [] };
+  }
+  const lines = master.body.split(/\r?\n/);
+  const variants = [];
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index].trim();
+    if (line.indexOf("#EXT-X-STREAM-INF:") !== 0) {
+      continue;
+    }
+    const resolution = /RESOLUTION=\d+x(\d+)/.exec(line);
+    const height = resolution ? parseInt(resolution[1], 10) : 0;
+    let child = "";
+    for (let next = index + 1; next < lines.length; next++) {
+      const candidate = lines[next].trim();
+      if (candidate === "" || candidate.charAt(0) === "#") {
+        continue;
+      }
+      child = candidate;
+      break;
+    }
+    if (child === "" || !(height > 0)) {
+      continue;
+    }
+    const url = /^https?:\/\//i.test(child)
+      ? child
+      : master.prefix + child.replace(/^\.\//, "") + master.query;
+    variants.push({ url, quality: height, referer: origin + "/" });
+  }
+  variants.sort((left, right) => right.quality - left.quality);
+  const qualities = [];
+  for (const variant of variants) {
+    if (qualities.indexOf(variant.quality) < 0) {
+      qualities.push(variant.quality);
+    }
+  }
+  return { variants, qualities };
 }
 
 function playUrl(task) {
@@ -552,9 +602,21 @@ function playUrl(task) {
       multiSession: false,
     };
   }
-  const subtitles = subtitleTracks(data.m3u8, current.cookie);
+  const master = masterPlaylist(data.m3u8, current.cookie);
+  const subtitles = subtitleTracks(master);
   if (subtitles.length > 0) {
     media.subtitles = subtitles;
+  }
+  const levels = videoVariants(master);
+  if (levels.qualities.length > 0) {
+    // 声明同一个 DASH/HLS 清单里的分辨率档位，让清晰度面板不再只有「自动」。
+    media.qualities = levels.qualities;
+  }
+  // 无 DRM 时 HLS 子清单可直接作为独立线路，core 会按 quality 过滤；
+  // 有 DRM 时子清单是 FairPlay SAMPLE-AES，不能给 Android Widevine 播，
+  // 只保留档位声明，由 ExoPlayer 在 DASH 清单内做 TrackSelectionOverride。
+  if (!drm && levels.variants.length > 0) {
+    media.variants = levels.variants;
   }
   if (data.duration) {
     const seconds = parseInt(data.duration, 10);

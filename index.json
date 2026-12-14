@@ -19,16 +19,16 @@
     {
       "id": "gagaoolala",
       "name": "GagaOOLala",
-      "version": "0.1.3",
-      "description": "LGBTQ+ 正版串流：竖屏微剧 · 免费 · BL · 男同 · 女同 · 酷儿，支持账号登录、VIP 角标、DRM 授权与多语字幕",
+      "version": "0.1.4",
+      "description": "LGBTQ+ 正版串流：竖屏微剧 · 免费 · BL · 男同 · 女同 · 酷儿，支持账号登录、VIP 角标、DRM 授权、多语字幕与分辨率切换",
       "api": 1,
       "adult": true,
       "repo": "jqk4388/guoapp-modules-private",
-      "tag": "gagaoolala-v0.1.3",
+      "tag": "gagaoolala-v0.1.4",
       "path": "gagaoolala",
       "sha256": {
-        "manifest.json": "ce86bf7fc0c9738a16443f004e062cc7715051ea0bd6ce4c606e2d40a8b7cfad",
-        "main.js": "5e3a46d5d75b48576ed373cca507bc11488d403af37b5b2f2f51a7943287f01e"
+        "manifest.json": "19ce0bf8fde88138370577e9f27ef6482206b07d1742e01b3a8ba52d0a910ec8",
+        "main.js": "d86f5e2ff84f3236648617988d0d1e411420464e7e935eef84e3d7342912bb17"
       }
     },
     {
