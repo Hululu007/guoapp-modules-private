@@ -8,6 +8,8 @@ const pageSize = 24;
 const categories = [
   { id: "vertical", name: "竖屏" },
   { id: "free", name: "免费" },
+  { id: "movie", name: "电影" },
+  { id: "short", name: "短片" },
   { id: "bl", name: "BL" },
   { id: "gay", name: "男同" },
   { id: "lesbian", name: "女同" },
@@ -17,6 +19,11 @@ const categories = [
 const categoryEndpoints = {
   vertical: { kind: "playlists", path: "/v3.0/" + language + "/playlists/vertical" },
   free: { kind: "playlists", path: "/v3.0/" + language + "/playlists/free" },
+  // 网页的 /sc/category/1/tag=电影（短片）是前端按 video.tags 客户端过滤的，
+  // 接口对 tag 参数不响应、返回该分类全量；模块同样拉全量再按影片类型标签过滤，
+  // 结果与网页一致。
+  movie: { kind: "videos", path: "/v3.0/" + language + "/playlists/categories/1/gay", tag: "电影" },
+  short: { kind: "videos", path: "/v3.0/" + language + "/playlists/categories/1/gay", tag: "短片" },
   bl: { kind: "videos", path: "/v3.0/" + language + "/playlists/categories/4/bl" },
   gay: { kind: "videos", path: "/v3.0/" + language + "/playlists/categories/1/gay" },
   lesbian: { kind: "videos", path: "/v3.0/" + language + "/playlists/categories/2/lesbian" },
@@ -84,22 +91,16 @@ function saveSession(value) {
   writeState("session", value || {});
 }
 
-function syncSessionCookie(response) {
-  const rotated = rememberCookie(response);
-  const current = session();
-  const stored = cookieOf(current.cookie);
-  if (rotated === "" || stored === "" || rotated === stored) {
-    return;
-  }
-  writeState("session", Object.assign({}, current, { cookie: rotated }));
-}
+// ---- Cookie jar 持久化 ----
+// 站点会话只有 PHPSESSID（8 小时滑动，闲置会被服务器回收），Set-Cookie 还带 lang
+// 这类长期 cookie。旧实现只存 PHPSESSID，既会顶掉其它 cookie，又只在播放 / 查状态
+// 时才带 cookie —— 翻列表不续期，超过 8 小时必然掉线。
+// 这里把整个 cookie jar 一起保存：任何带 Cookie 的请求（列表 / 搜索 / 详情 / 播放）
+// 都全量携带并同步响应里的新 cookie。登录后只要经常打开模块就会一直滑动续期。
 
-function cookieOf(value) {
-  return cleanText(value).replace(/;.*$/, "").trim();
-}
-
-function rememberCookie(response) {
+function collectCookieJar(response) {
   const headers = response && response.headers ? response.headers : {};
+  const jar = {};
   const values = [];
   Object.keys(headers).forEach((key) => {
     if (key.toLowerCase() !== "set-cookie") {
@@ -112,13 +113,82 @@ function rememberCookie(response) {
       values.push(String(raw));
     }
   });
-  for (const item of values) {
-    const match = /(?:^|;\s*)(PHPSESSID=[^;]+)/i.exec(item);
-    if (match) {
-      return cookieOf(match[1]);
+  values.forEach((item) => {
+    const pair = /^([^=;]+)=([^;]*)/.exec(item);
+    if (!pair) {
+      return;
     }
+    const name = pair[1].trim();
+    const value = pair[2].trim();
+    if (value.toLowerCase() === "deleted" || /(?:^|;\s*)max-age\s*=\s*0/i.test(item)) {
+      jar[name] = "";
+    } else {
+      jar[name] = value;
+    }
+  });
+  return jar;
+}
+
+function jarToString(jar) {
+  const parts = [];
+  Object.keys(jar || {}).forEach((key) => {
+    const value = jar[key];
+    if (key !== "" && value !== "" && value !== "deleted") {
+      parts.push(key + "=" + value);
+    }
+  });
+  return parts.join("; ");
+}
+
+function cookieJar() {
+  const current = session();
+  const stored = current.cookies && typeof current.cookies === "object" ? current.cookies : {};
+  const values = {};
+  Object.keys(stored).forEach((key) => {
+    const value = stored[key];
+    if (key !== "" && value !== "" && value !== "deleted") {
+      values[key] = value;
+    }
+  });
+  if (Object.keys(values).length > 0) {
+    return values;
   }
-  return "";
+  // 旧格式会话：cookie 字段里只有一段 name=value，拆回 jar 兼容。
+  const legacy = cleanText(current.cookie).replace(/;.*$/, "").trim();
+  const eq = legacy.indexOf("=");
+  if (eq > 0) {
+    const jar = {};
+    jar[legacy.slice(0, eq).trim()] = legacy.slice(eq + 1).trim();
+    return jar;
+  }
+  return {};
+}
+
+function sessionCookie() {
+  return jarToString(cookieJar());
+}
+
+function syncSessionCookie(response) {
+  const fresh = collectCookieJar(response);
+  const keys = Object.keys(fresh);
+  if (keys.length === 0) {
+    return;
+  }
+  const merged = cookieJar();
+  keys.forEach((key) => {
+    const value = fresh[key];
+    if (value === "") {
+      delete merged[key];
+    } else {
+      merged[key] = value;
+    }
+  });
+  const cookie = jarToString(merged);
+  if (cookie === "") {
+    return;
+  }
+  const current = session();
+  writeState("session", Object.assign({}, current, { cookie, cookies: merged }));
 }
 
 function apiRequest(path, options) {
@@ -221,12 +291,17 @@ function dramaOf(video) {
   return drama;
 }
 
+// 封面上标「即将上架」的视频播放接口会拒绝，列表直接过滤，避免点了看不了。
+function isWatchable(video) {
+  return parseInt(video.is_coming_soon, 10) !== 1;
+}
+
 function videoList(data) {
   const videos = data && Array.isArray(data.videos) ? data.videos : [];
   const seen = new Set();
   const result = [];
   videos.forEach((video) => {
-    if (!video || !video.id) {
+    if (!video || !video.id || !isWatchable(video)) {
       return;
     }
     const key = String(video.id);
@@ -245,7 +320,7 @@ function playlistVideos(data) {
   const result = [];
   playlists.forEach((playlist) => {
     (Array.isArray(playlist && playlist.videos) ? playlist.videos : []).forEach((video) => {
-      if (!video || !video.id) {
+      if (!video || !video.id || !isWatchable(video)) {
         return;
       }
       const key = String(video.id);
@@ -273,9 +348,13 @@ function catalogVideos(category) {
   if (!endpoint) {
     throw new Error(siteName + " 没有分类 " + category);
   }
-  const result = apiRequest(endpoint.path);
+  const result = apiRequest(endpoint.path, { cookie: sessionCookie() });
   const data = requireSuccess(result);
-  return endpoint.kind === "playlists" ? playlistVideos(data) : videoList(data);
+  const videos = endpoint.kind === "playlists" ? playlistVideos(data) : videoList(data);
+  if (endpoint.tag) {
+    return videos.filter((video) => Array.isArray(video.tags) && video.tags.indexOf(endpoint.tag) >= 0);
+  }
+  return videos;
 }
 
 function detailOf(sourceId) {
@@ -284,7 +363,7 @@ function detailOf(sourceId) {
     throw new Error(siteName + " 视频标识无效，请刷新列表");
   }
   const path = "/v3.0/" + language + "/videos/" + encodeURIComponent(parsed.id) + "/" + encodeURIComponent(parsed.slug);
-  const video = requireSuccess(apiRequest(path));
+  const video = requireSuccess(apiRequest(path, { cookie: sessionCookie() }));
   if (!video || !video.id) {
     throw new Error(siteName + " 详情不存在");
   }
@@ -335,7 +414,7 @@ function accountStatus() {
       { key: "password", label: "密码", type: "password" },
     ],
   };
-  if (cleanText(current.cookie) === "") {
+  if (sessionCookie() === "") {
     return status;
   }
   try {
@@ -343,7 +422,7 @@ function accountStatus() {
     const response = host.fetch({
       url: origin + "/" + language + "/home",
       method: "GET",
-      headers: { Cookie: current.cookie, "User-Agent": userAgent, "X-Requested-With": "XMLHttpRequest" },
+      headers: { Cookie: sessionCookie(), "User-Agent": userAgent, "X-Requested-With": "XMLHttpRequest" },
       timeoutMs: 15000,
       limit: 1 << 20,
     });
@@ -373,6 +452,7 @@ function accountStatus() {
 function loginPage() {
   // 网页会在登录页 HTML 里输出 csrf，但实际提交的登录表单并不带这个字段。
   // 这里只取 GET 下发的 PHPSESSID；POST 时多带 csrf 会被站点判为「登入失败」。
+  // 同时把 lang 这类长效 cookie 一并收进 jar，登录后随每次请求携带。
   const response = host.fetch({
     url: origin + "/" + language + "/user/login",
     method: "GET",
@@ -380,7 +460,9 @@ function loginPage() {
     timeoutMs: 20000,
     limit: 1 << 20,
   });
-  return { cookie: rememberCookie(response) };
+  const jar = collectCookieJar(response);
+  const cookie = jarToString(jar);
+  return cookie !== "" ? { cookie, cookies: jar } : { cookie: "", cookies: {} };
 }
 
 function formRequest(path, form, cookie) {
@@ -420,7 +502,6 @@ function loginAccount(identifier, password) {
     email,
     passwd: secret,
   }, page.cookie);
-  const cookie = rememberCookie(response) || page.cookie;
   let parsed = null;
   try {
     parsed = JSON.parse(typeof response.body === "string" ? response.body : "");
@@ -431,10 +512,14 @@ function loginAccount(identifier, password) {
     const message = cleanText(parsed && parsed.msg);
     throw new Error(message !== "" ? message : siteName + " 登录失败，请检查邮箱和密码");
   }
+  // 登录页 GET 已拿到 PHPSESSID + lang，POST 若再下发新 cookie 就合并进 jar，
+  // 之后所有带 Cookie 的请求都会滑动续期，避免闲置 8 小时被服务器回收会话。
+  const merged = Object.assign({}, page.cookies, collectCookieJar(response));
+  const cookie = jarToString(merged);
   if (cookie === "") {
     throw new Error(siteName + " 登录成功但未取得会话，请重试");
   }
-  saveSession({ cookie, email, name: email, loggedIn: true });
+  saveSession({ cookie, cookies: merged, email, name: email, loggedIn: true });
   return accountStatus();
 }
 
@@ -606,12 +691,12 @@ function playUrl(task) {
   if (!parsed) {
     throw new Error(siteName + " 播放标识无效，请刷新详情");
   }
-  const current = session();
-  if (cleanText(current.cookie) === "") {
+  const cookie = sessionCookie();
+  if (cookie === "") {
     throw new Error(siteName + " 需要登录后播放，请先在模块账号中登录");
   }
   const path = "/v1.0/" + language + "/videos/" + encodeURIComponent(parsed.id) + "/" + encodeURIComponent(parsed.slug) + "/play";
-  const result = apiRequest(path, { cookie: current.cookie });
+  const result = apiRequest(path, { cookie });
   if (result.json.success !== 1 && /登[录入]|login/i.test(cleanText(result.json.msg))) {
     saveSession(null);
     throw new Error(siteName + " 登录已过期，请重新登录");
@@ -633,7 +718,7 @@ function playUrl(task) {
     url: address,
     referer: origin + "/",
     credentials: {
-      cookie: current.cookie,
+      cookie,
       origin,
       referer: origin + "/",
       userAgent,
@@ -651,7 +736,7 @@ function playUrl(task) {
       multiSession: false,
     };
   }
-  const master = masterPlaylist(data.m3u8, current.cookie);
+  const master = masterPlaylist(data.m3u8, cookie);
   const subtitles = subtitleTracks(master);
   if (subtitles.length > 0) {
     media.subtitles = subtitles;
@@ -701,7 +786,7 @@ module.exports = {
       return { items: [], hasMore: false };
     }
     const path = "/v3.0/" + language + "/playlists/search?q=" + encodeURIComponent(keyword);
-    const data = requireSuccess(apiRequest(path));
+    const data = requireSuccess(apiRequest(path, { cookie: sessionCookie() }));
     return pageOf(videoList(data), page);
   },
 

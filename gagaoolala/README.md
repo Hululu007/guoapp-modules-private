@@ -3,7 +3,7 @@
 小果影视（guoapp）站源模块，接口第 1 版。
 
 - 内容：LGBTQ+ 正版串流，站点 https://www.gagaoolala.com/
-- 功能：六个标签分类、搜索、详情、账号登录、应用内播放
+- 功能：八标签分类、搜索、详情、账号登录、应用内播放
 - 限制级：是（站点含成人向内容）
 
 ## 安装
@@ -16,12 +16,21 @@
 | --- | --- |
 | 竖屏 | `GET /api/v3.0/sc/playlists/vertical`（合并各歌单并去重） |
 | 免费 | `GET /api/v3.0/sc/playlists/free` |
+| 电影 | `GET /api/v3.0/sc/playlists/categories/1/gay`，按 `tags` 含「电影」过滤 |
+| 短片 | `GET /api/v3.0/sc/playlists/categories/1/gay`，按 `tags` 含「短片」过滤 |
 | BL | `GET /api/v3.0/sc/playlists/categories/4/bl` |
 | 男同 | `GET /api/v3.0/sc/playlists/categories/1/gay` |
 | 女同 | `GET /api/v3.0/sc/playlists/categories/2/lesbian` |
 | 酷儿 | `GET /api/v3.0/sc/playlists/categories/3/queer` |
 
 分类与搜索接口一次返回全量视频，模块按 24 条一页在本地分页；同一视频在多个歌单里出现时按 ID 去重。视频名称取简中数据（`sc`）的 `name`，回退到 `name_local`。
+
+网页的 `/sc/category/1/tag=电影`（短片）是前端按 `video.tags` 客户端过滤的，接口不响应 `tag` 参数、返回该分类全量；模块按同样规则在本端过滤，结果与网页一致。
+
+## 列表过滤
+
+- 封面上标「即将上架」的视频（`is_coming_soon` 为 1）播放接口会拒绝，列表直接剔除不显示，避免点了看不了。
+- 竖屏微剧封面只有 324x426 竖版图（CDN 后缀 `r`，如 `217ea9b1-29357r-lg.jpg`，无横向版本），网页是 CSS `object-fit: cover` 裁切成 16:9；这个裁剪在模块层做不了（改动需进 APP 本体，本轮不改），所以竖屏分类封面按素材原样 324x426 显示。电影 / 短片 / 影集封面本来就是 1280x720 16:9，与网页一致。
 
 搜索走 `GET /api/v3.0/sc/playlists/search?q=...`。
 
@@ -72,6 +81,13 @@ v0.1.3 起返回 `drm` 与 `subtitles`，交给应用的 license-based DRM 链�
 - `account("status")` 只在页面明确返回 `"isLoggedIn":false` 时清除会话；风控页 / 维护页等没有登录标记的响应按「暂无法验证」处理，不再误清登录。
 - 播放接口返回登录类错误时清除会话并提示「登录已过期，请重新登录」。
 - 许可证请求附带站点 `Origin`，与网页播放器的跨域许可证请求一致。
+
+### v0.1.7 Cookie 持久会话与分类
+
+- 会话改成完整 cookie jar：登录页 GET 的 `PHPSESSID` + `lang` 等所有 Set-Cookie 一起保存，登录 POST 若再下发新 cookie 会合并进 jar。
+- 所有带 Cookie 的请求（列表 / 搜索 / 详情 / 播放 / 状态）只携带整套 jar 并同步响应里的新 cookie。PHPSESSID 是 8 小时滑动会话，只要经常打开模块就会自动续期，不再像旧版那样只在播放 / 查状态时带 cookie、翻列表 8 小时闲置后被服务器回收掉线。
+- 新增「电影」「短片」两个分类：拉男同分类全量后按 `tags` 过滤，与网页 tag 页结果一致。
+- 列表剔除 `is_coming_soon=1` 的「即将上架」视频。
 
 ## 说明
 
