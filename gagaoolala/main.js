@@ -58,6 +58,26 @@ function describe(video) {
   return cleanText(video.description || video.intro).slice(0, 1600);
 }
 
+// 详情页显示影片原名：站点用 name_local 承载原语种标题（如繁体原文、英文原名）。
+// App 的剧集模型没有专门的「原名」展示位，简介是详情页独占区域（列表卡片不显示
+// 简介），所以把「原名：xxx」放在简介首行，只在详情页里见到。
+function originalName(video) {
+  const local = cleanText(video.name_local);
+  const name = cleanText(video.name);
+  if (local === "" || local === name) {
+    return "";
+  }
+  return "原名：" + local;
+}
+
+function withOriginal(description, video) {
+  const prefix = originalName(video);
+  if (prefix === "") {
+    return description;
+  }
+  return description === "" ? prefix : prefix + "\n\n" + description;
+}
+
 function readState(name) {
   let raw = "";
   try {
@@ -368,6 +388,11 @@ function detailOf(sourceId) {
     throw new Error(siteName + " 详情不存在");
   }
   const drama = dramaOf(video);
+  const described = withOriginal(describe(video), video);
+  if (described !== drama.desc) {
+    drama.desc = described;
+    drama.intro = described;
+  }
   const episodes = Array.isArray(video.episodes) ? video.episodes : [];
   const chapters = [];
   if (episodes.length > 0) {
@@ -397,7 +422,106 @@ function detailOf(sourceId) {
   }
   drama.totalEpisode = chapters.length;
   drama.remark = "共 " + chapters.length + " 集";
-  return { drama, chapters };
+  // 聚合条目(剧集)的 episode 字段是 0，详情页头部的「共 N 集」靠 drama.episodes；
+  // 已取到分集后按实有集数补上（单季与多季的当前季都成立）。
+  drama.episodes = chapters.length;
+  return { drama, chapters, video };
+}
+
+// ---- 多季 ----
+// 站点的「多季」是每季一个独立作品条目：聚合条目详情带 seasons 数组，每项是该季的
+// 入口（id/slug/season/episode/name）。App 的季能力把每季当独立 drama，点季卡后
+// 重新拉取该季详情，所以这里返回的列表要包含所有季入口 + 当前条目自身（App 要求
+// 列表里出现当前条目且至少两项，否则整组丢弃）。
+
+function seasonEntryDrama(entry, base, seasonNumber) {
+  const id = String(entry.id || "");
+  const slug = cleanText(entry.slug);
+  if (id === "" || slug === "") {
+    return null;
+  }
+  let video = {
+    id,
+    slug,
+    name: cleanText(entry.name) || cleanText(base.name),
+    poster: base.poster,
+    pics: base.pics,
+    description: base.description,
+    intro: base.intro,
+    tags: base.tags,
+    category_name: base.category_name,
+    is_free: base.is_free,
+    url: cleanText(entry.url) || cleanText(base.url),
+  };
+  try {
+    // 拉一次各季详情，拿到该季真实集数（episode）与封面，季卡上才能显示「共 N 集」。
+    const path = "/v3.0/" + language + "/videos/" + encodeURIComponent(id) + "/" + encodeURIComponent(slug);
+    const fresh = requireSuccess(apiRequest(path, { cookie: sessionCookie() }));
+    if (fresh && fresh.id) {
+      video = fresh;
+    }
+  } catch (error) {
+    host.log(siteName + " 第 " + seasonNumber + " 季详情获取失败，用列表信息兜底：" + error.message);
+  }
+  const drama = dramaOf(video);
+  // 季卡上的「共 N 集」读 drama.episodes；dramaOf 只填了 totalEpisode，这里补全。
+  const seasonEpisodes = parseInt(video.episode, 10);
+  if (seasonEpisodes > 0) {
+    drama.episodes = seasonEpisodes;
+  }
+  // 基准剧名：聚合条目名是纯剧名；若当前条目是季条目，名字带「：第N季 第M集」后缀，
+  // 需要剥掉才能得到剧名（「杀死你的旅程：第2季 第1集」→「杀死你的旅程」）。
+  const title = seriesTitleOf(base);
+  if (title !== "") {
+    drama.title = title + " 第" + seasonNumber + "季";
+    drama.name = drama.title;
+  }
+  return drama;
+}
+
+function seriesTitleOf(video) {
+  const title = cleanText(video.name);
+  const match = /第[0-9一二三四五六七八九十百]+季/.exec(title);
+  if (match && match.index > 0) {
+    return title.slice(0, match.index).replace(/[：:\s]+$/, "").trim();
+  }
+  return title;
+}
+
+function seasonsOfVideo(video) {
+  const seasons = Array.isArray(video.seasons) ? video.seasons : [];
+  if (seasons.length === 0) {
+    return [];
+  }
+  const currentId = String(video.id);
+  let currentNumber = parseInt(video.season, 10);
+  if (!(currentNumber > 0)) {
+    currentNumber = 1;
+  }
+  const items = [{ number: currentNumber, drama: dramaOf(video) }];
+  const usedIds = {};
+  usedIds[currentId] = true;
+  seasons.forEach((entry) => {
+    const id = String(entry.id || "");
+    const number = parseInt(entry.season, 10);
+    if (id === "" || usedIds[id] || !(number > 0)) {
+      return;
+    }
+    if (items.some((item) => item.number === number)) {
+      return;
+    }
+    const drama = seasonEntryDrama(entry, video, number);
+    if (!drama) {
+      return;
+    }
+    usedIds[id] = true;
+    items.push({ number, drama });
+  });
+  if (items.length < 2) {
+    return [];
+  }
+  items.sort((left, right) => left.number - right.number);
+  return items;
 }
 
 function accountStatus() {
@@ -791,7 +915,12 @@ module.exports = {
   },
 
   detail(sourceId) {
-    return detailOf(sourceId);
+    const { drama, chapters } = detailOf(sourceId);
+    return { drama, chapters };
+  },
+
+  seasons(sourceId) {
+    return seasonsOfVideo(detailOf(sourceId).video);
   },
 
   account(command, payload) {

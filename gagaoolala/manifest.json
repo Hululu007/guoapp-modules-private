@@ -1,8 +1,8 @@
 {
   "id": "gagaoolala",
   "name": "GagaOOLala",
-  "version": "0.1.7",
-  "description": "LGBTQ+ 正版串流：竖屏微剧 · 免费 · 电影 · 短片 · BL · 男同 · 女同 · 酷儿，支持账号登录、Cookie 持久会话、VIP 角标、DRM 授权、多语字幕与分辨率切换",
+  "version": "0.1.8",
+  "description": "LGBTQ+ 正版串流：竖屏微剧 · 免费 · 电影 · 短片 · BL · 男同 · 女同 · 酷儿，支持账号登录、Cookie 持久会话、VIP 角标、DRM 授权、多语字幕与分辨率切换、多季剧集与影片原名显示",
   "runtime": "js",
   "api": 1,
   "adult": true,
@@ -14,7 +14,8 @@
   ],
   "capabilities": [
     "search",
-    "account"
+    "account",
+    "seasons"
   ],
   "aliases": [
     "www.gagaoolala.com",
