@@ -1246,11 +1246,16 @@ function resolvePlayback(ids, session) {
   var playbackAccess = playback.access && typeof playback.access === "object" ? playback.access : {};
   var previewSeconds = Number(playbackAccess.preview_seconds || playback.preview_seconds || 0);
   var accessReason = trimmed(playbackAccess.access_reason || playback.access_reason).toLowerCase();
-  if (!(previewSeconds > 0) && (isGuest || /preview/.test(accessReason))) {
-    previewSeconds = 30;
-  }
-  if (isGuest && previewSeconds > 30) {
-    previewSeconds = 30;
+  var fullAccess = accessReason === "free";
+  if (fullAccess) {
+    previewSeconds = 0;
+  } else {
+    if (!(previewSeconds > 0) && (isGuest || /preview/.test(accessReason))) {
+      previewSeconds = 30;
+    }
+    if (isGuest && previewSeconds > 30) {
+      previewSeconds = 30;
+    }
   }
   var media = {
     url: playUrl,

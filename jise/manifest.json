@@ -1,8 +1,8 @@
 {
   "id": "jise",
   "name": "基色短剧",
-  "version": "1.4.0",
-  "description": "发布页寻址 · 账号登录 · 真实标签分类 · 六榜排行 · 30 秒预览",
+  "version": "1.4.1",
+  "description": "发布页寻址 · 账号登录 · 真实标签分类 · 六榜排行 · 免费完整播放 · 会员预览",
   "runtime": "js",
   "api": 2,
   "adult": true,
