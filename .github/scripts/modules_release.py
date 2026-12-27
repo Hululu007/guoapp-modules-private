@@ -26,7 +26,8 @@ MODULE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 MODULE_VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 MANIFEST_LIMIT = 64 << 10
 ENTRY_LIMIT = 4 << 20
-API_VERSION = 1
+MIN_API_VERSION = 1
+API_VERSION = 2
 ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 
 
@@ -70,8 +71,9 @@ def read_module(directory: Path) -> dict:
     version = manifest.get("version")
     if not isinstance(version, str) or not MODULE_VERSION.match(version):
         raise ModuleError(f"{directory.name}/manifest.json 的 version 应为 x.y.z")
-    if manifest.get("api") != API_VERSION:
-        raise ModuleError(f"{directory.name}/manifest.json 的 api 应为 {API_VERSION}")
+    api = manifest.get("api")
+    if type(api) is not int or not MIN_API_VERSION <= api <= API_VERSION:
+        raise ModuleError(f"{directory.name}/manifest.json 的 api 应为 {MIN_API_VERSION} 到 {API_VERSION}")
 
     files = [(manifest_path.name, raw_manifest), (entry_path.name, code)]
     readme_path = directory / "README.md"
@@ -83,7 +85,7 @@ def read_module(directory: Path) -> dict:
         "name": name.strip(),
         "version": version,
         "description": str(manifest.get("description", "")).strip(),
-        "api": API_VERSION,
+        "api": api,
         "adult": bool(manifest.get("adult", False)),
         "files": files,
         "sha256": {manifest_path.name: digest(raw_manifest), entry_path.name: digest(code)},
