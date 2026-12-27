@@ -124,16 +124,16 @@
     {
       "id": "jise",
       "name": "基色短剧",
-      "version": "1.4.0",
-      "description": "发布页寻址 · 账号登录 · 真实标签分类 · 六榜排行 · 30 秒预览",
+      "version": "1.4.1",
+      "description": "发布页寻址 · 账号登录 · 真实标签分类 · 六榜排行 · 免费完整播放 · 会员预览",
       "api": 2,
       "adult": true,
       "repo": "jqk4388/guoapp-modules-private",
-      "tag": "jise-v1.4.0",
+      "tag": "jise-v1.4.1",
       "path": "jise",
       "sha256": {
-        "manifest.json": "b2c948d3fd342b0c307b18085b3d70bf198687aabb1c4951bff067b21dcea40b",
-        "main.js": "081d241cb160402bb4c0e6c79ebe08b84e54d387aecfcd59e3182076c4238547"
+        "manifest.json": "be25c14fa93d6510c4a4d9828b6b98459fa67df7e51e49931c23d2788832a107",
+        "main.js": "63f903878834e42fe0bef3eb595fef96da1bc7de44ead0ef2ac9d1c34528fdb7"
       }
     },
     {
