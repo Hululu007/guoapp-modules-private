@@ -1,0 +1,37 @@
+{
+  "id": "nushort",
+  "name": "NUShort 短剧",
+  "version": "0.1.0",
+  "description": "NUShort 短剧 · 账号登录 · Cookie 持久会话 · 全量标签分类 · 繁简字幕 · 实时弹幕",
+  "runtime": "js",
+  "api": 1,
+  "adult": true,
+  "hosts": [
+    "nushort.net",
+    "www.nushort.net",
+    "*.nushort.net",
+    "nushort.cc",
+    "www.nushort.cc",
+    "*.nushort.cc"
+  ],
+  "capabilities": [
+    "search",
+    "account",
+    "danmaku"
+  ],
+  "aliases": [
+    "nushort.net",
+    "www.nushort.net",
+    "nushort.cc",
+    "www.nushort.cc"
+  ],
+  "hostSuffixes": [
+    ".nushort.net",
+    "nushort.net",
+    ".nushort.cc",
+    "nushort.cc"
+  ],
+  "baseUrl": "https://nushort.net/",
+  "noHostRotation": true,
+  "allowEmptyCatalog": true
+}
