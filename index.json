@@ -64,16 +64,16 @@
     {
       "id": "guodong",
       "name": "果洞短剧",
-      "version": "0.5.1",
-      "description": "耽美短剧 · AI 漫剧 · 自动建号 · 账号登录 · 双镜像站自动择优 · App 内解密播放（修复音频）",
+      "version": "0.5.2",
+      "description": "耽美短剧 · AI 漫剧 · 自动建号 · 账号登录 · 双镜像站自动择优 · App 内直接播放（私有加密与明文 HLS 兼容）",
       "api": 1,
       "adult": true,
       "repo": "jqk4388/guoapp-modules-private",
-      "tag": "guodong-v0.5.1",
+      "tag": "guodong-v0.5.2",
       "path": "guodong",
       "sha256": {
-        "manifest.json": "844caf1c9f7be8864d45c757592e0d187c65329351824813fa67b900bb5979e8",
-        "main.js": "8bca4b37372aadcbd432b8b4af45d5115612d819efac8af3d366ad993baa144c"
+        "manifest.json": "4e6908b383ab0f85aab00e02f71d4a9c437a7e90cdefbe0691595cbb0b0875a4",
+        "main.js": "7ac361d676d2464a976c18bd855151157b851b3d591aee4f5fc7650b5452621c"
       }
     },
     {
