@@ -4,10 +4,11 @@
 //
 // 站点前端是 SPA，全部数据来自 https://api.jellyhollow.com/api（镜像 api.jellyhollow.cn/api），
 // 接口返回 { code, data, msg }，code 1 表示成功。两个镜像站按响应速度自动择优，失败自动切换。
-// 播放链路：POST /videos/<collectionId>/episodes/<episodeIndex>/play-auth 取到阿里云 STS 凭据（playAuth），
-// 再用这组临时凭据按阿里云 RPC 签名调 GetPlayInfo（带 Rand 参数），拿到 CDN 上的 m3u8 地址和 Rand/Plaintext，
-// 按 Aliplayer 的算法离线派生出 16 字节数据密钥；m3u8 + playlist + pesKey 交给 App，
-// 由 App 的本地代理在转发 TS 分片时逐个 PES 做 AES-128-CBC 解密，ExoPlayer/mpv 就能正常播。
+// 播放链路：POST /videos/<collectionId>/episodes/<episodeIndex>/play-auth。站点按集返回两种片源：
+// 1) playAuth 非空：阿里云私有加密。用 STS 凭据按阿里云 RPC 签名调 GetPlayInfo（带 Rand 参数），
+//    拿到 m3u8 地址和 Rand/Plaintext，按 Aliplayer 的算法离线派生 16 字节数据密钥；m3u8 + playlist + pesKey 交给 App，
+//    由 App 的本地代理在转发 TS 分片时逐个 PES 做 AES-128-CBC 解密。
+// 2) playAuth 为空、playUrl 非空（playProtocol=hls-clear）：明文 HLS。直接返回 playUrl 和 referer，由 App 自行拉取播放列表。
 
 const channelName = "果洞短剧";
 // 果洞有 .com / .cn 两个镜像站，接口路径一致。模块启动时用一次轻量请求比速，优先走响应快的那个；
@@ -18,7 +19,7 @@ const siteCandidates = [
 ];
 const sitePickKey = "site-pick";
 const sitePickTtl = 12 * 60 * 60 * 1000;
-// 片源是阿里云私有加密（AliyunVoDEncryption）：TS 分片里的每个 PES 载荷用 AES-128-CBC（IV 全 0）加密，
+// 私有加密片源（AliyunVoDEncryption）：TS 分片里的每个 PES 载荷用 AES-128-CBC（IV 全 0）加密，
 // 密钥由站点播放器在页面内派生：随机串 u --RSA(512 位公钥)--> Rand 参数，GetPlayInfo 带上 Rand 后
 // 返回 Rand/Plaintext，再用 MD5 + AES 解出 16 字节密钥。下面按 Aliplayer 2.37.8 的算法离线复现。
 const vodEndpointTemplate = "https://vod.{region}.aliyuncs.com/";
@@ -1207,7 +1208,7 @@ function playlistOf(url, referer) {
 
 // ---------------------------------------------------------------- 播放入口
 
-// play-auth -> 阿里云 STS -> GetPlayInfo(带 Rand) -> 派生数据密钥 -> { url, playlist, pesKey }。
+// play-auth 返回 playUrl（hls-clear）时直接交给 App 播放；返回 playAuth 时走阿里云 STS -> GetPlayInfo(带 Rand) -> 派生数据密钥 -> { url, playlist, pesKey }。
 function nativeMedia(task) {
   const sourceId = dramaSourceId(task);
   if (sourceId === "") throw new Error("果洞短剧播放信息无效，请刷新详情");
@@ -1223,7 +1224,16 @@ function nativeMedia(task) {
     data = apiRequest(path, { method: "POST", token: loadSession().token });
   }
   const playAuth = text(data && data.playAuth);
-  if (playAuth === "") throw new Error("果洞短剧该集暂无可播放地址");
+  if (playAuth === "") {
+    const playUrl = text(data && data.playUrl).trim();
+    if (playUrl !== "") {
+      return {
+        url: playUrl,
+        referer: activeSite().site + "/",
+      };
+    }
+    throw new Error("果洞短剧该集暂无可播放地址");
+  }
   const blob = decodePlayAuth(playAuth);
   const u = randomU();
   const picked = playInfoOf(blob, randParamOf(u));
